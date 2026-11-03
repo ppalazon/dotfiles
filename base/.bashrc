@@ -111,7 +111,6 @@ export _JAVA_AWT_WM_NONREPARENTING=1
 _SILENT_JAVA_OPTIONS="$_JAVA_OPTIONS"
 unset _JAVA_OPTIONS
 alias java='java "$_SILENT_JAVA_OPTIONS"'
-export GRAALVM_HOME=/usr/lib/jvm/java-8-graalvm
 
 # export JGITFLOW_MVN_ARGUMENTS="-Dmaven.test.skip=true -Denv=aws"
 export JGITFLOW_MVN_ARGUMENTS=""
