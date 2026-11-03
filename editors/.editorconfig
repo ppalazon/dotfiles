@@ -14,8 +14,13 @@ trim_trailing_whitespace = true
 
 # Java default configuration
 [*.java]
-indent_size = 4
-continuation_indent_size = 8
+indent_size = 2
+max_line_length = 100
+
+[*.xml]
+indent_style = space
+indent_size = 2
+max_line_length = 120
 
 # 4 space indentation
 [*.py]
