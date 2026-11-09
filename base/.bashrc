@@ -28,13 +28,14 @@ if [ -t 0 ]; then
 	export PINENTRY_USER_DATA=USE_TTY=1
 fi
 
-# Set history file per host
+# Keep each shell's in-memory history separate while publishing new commands.
 # https://www.digitalocean.com/community/tutorials/how-to-use-bash-history-commands-and-expansions-on-a-linux-vps
 export HISTFILE=/home/$USER/.bash_history
 export HISTSIZE=5000
 export HISTFILESIZE=10000
 export HISTCONTROL=ignoreboth:erasedups
-export PROMPT_COMMAND="history -a; history -c; history -r; $PROMPT_COMMAND"
+shopt -s histappend
+export PROMPT_COMMAND="history -a; $PROMPT_COMMAND"
 
 # If not running interactively, don't do anything
 [[ $- != *i* ]] && return

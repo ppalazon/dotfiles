@@ -19,6 +19,12 @@ path_append() {
   esac
 }
 
+# Import commands published by other Bash sessions on request.
+history-sync() {
+  builtin history -a
+  builtin history -n
+}
+
 extract() {
     local c e i
 
