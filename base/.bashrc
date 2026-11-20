@@ -268,3 +268,8 @@ case ":$PATH:" in
   *":$PNPM_HOME/bin:"*) ;;
   *) export PATH="$PNPM_HOME/bin:$PATH" ;;
 esac
+
+# Add lvh-yard completion
+if command -v lvh-yard >/dev/null 2>&1; then
+  eval "$(lvh-yard completions bash)"
+fi
