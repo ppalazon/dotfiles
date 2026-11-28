@@ -218,6 +218,15 @@ unset __conda_setup
 
 export CRYPTOGRAPHY_OPENSSL_NO_LEGACY=1
 
+## Avoid telemetry
+export DO_NOT_TRACK=1               # Claude Code, bun, Supabase
+export DISABLE_ERROR_REPORTING=1    # Claude code (sentry)
+export WRANGLER_SEND_METRICS=false  # Clouflare
+export GH_TELEMETRY=false           # Github
+export NEXT_TELEMETRY_DISABLED=1
+export ASTRO_TELEMETRY_DISABLED=1
+export VERCEL_TELEMETRY_DISABLED=1
+
 # Jupyter lab path
 export JUPYTERLAB_DIR=$HOME/.local/share/jupyter/lab
 
