@@ -14,8 +14,8 @@ include colors.theme
 uda.taskwarrior-tui.keyconfig.quit=Q
 
 uda.taskwarrior-tui.selection.indicator=>>
-uda.taskwarrior-tui.selection.italic=yes
-uda.taskwarrior-tui.selection.reverse=yes
+uda.taskwarrior-tui.selection.italic=no
+uda.taskwarrior-tui.selection.reverse=no
 
 uda.url.type=string
 uda.url.label=URL

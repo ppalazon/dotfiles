@@ -3,7 +3,7 @@ rule.precedence.color=deleted,completed,active,keyword.,tag.,project.,overdue,sc
 # General decoration
 color.label=color07
 color.label.sort=color07
-color.alternate=color07
+color.alternate=
 color.header=color04
 color.footnote=color08
 color.warning=color03
@@ -13,7 +13,7 @@ color.debug=color06
 # Task state
 color.completed=color10
 color.deleted=color08
-color.active=color02
+color.active=bold color02
 color.recurring=color05
 color.scheduled=color06
 color.until=color05
@@ -70,3 +70,15 @@ color.sync.rejected=color01
 # Command: undo
 color.undo.after=color02
 color.undo.before=color01
+
+# taskwarrior-tui
+uda.taskwarrior-tui.task-report.use-alternate-style=false
+uda.taskwarrior-tui.style.report.selection=bold color00 on color04
+uda.taskwarrior-tui.style.context.active=bold color00 on color04
+uda.taskwarrior-tui.style.report-menu.active=bold color00 on color04
+uda.taskwarrior-tui.style.calendar.title=bold color00 on color04
+uda.taskwarrior-tui.style.title=bold color06
+uda.taskwarrior-tui.style.title.border=color08
+uda.taskwarrior-tui.style.help.gauge=color08
+uda.taskwarrior-tui.style.report.scrollbar=color04
+uda.taskwarrior-tui.style.report.scrollbar.area=color08

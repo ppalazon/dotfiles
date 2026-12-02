@@ -42,6 +42,12 @@ Each entry explains why one config decision exists. If a why is wrong or a decis
 | ----- | ---- | --- | --------- |
 | `base/.bash.d/bash_aliases.sh` alias and `scripts/bin/sh/hud-tasks` | Both set `VISUAL=nvim` and `EDITOR=nvim` for `taskwarrior-tui` only. | The `e` key runs `task edit`, which uses `$VISUAL` before `$EDITOR`. `.bashrc` sets `VISUAL=kate`, so without these settings a GUI editor opens. | If `taskwarrior-tui` starts another way, such as a new launcher, the settings do not apply and `kate` opens. |
 
+### `taskwarrior-tui` theme
+
+| Where | What | Why | Breaks if |
+| ----- | ---- | --- | --------- |
+| `tui/.config/task/colors.theme`, included by `tui/.config/task/taskrc` | The theme uses ANSI `colorNN` names. The selected row, active context, menu and calendar title use `bold color00 on color04`. Alternate-row shading is off. | ANSI names follow the terminal palette from `wal`, so the theme changes with the wallpaper scheme. Dark text on blue stays readable. `color.alternate` has no palette-safe background. | If `uda.taskwarrior-tui.style.command.error` is set without `style.command`, version 0.27.0 reads the error value as the command style. The command bar then loses its reverse video. |
+
 ## GPG
 
 ### gpg-agent cache and SSH support
