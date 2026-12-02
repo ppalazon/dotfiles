@@ -1,11 +1,12 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -euo pipefail
 set -x
 
 CLASS_NAME="kitty-task"
-HUD="kitty --class $CLASS_NAME -e taskwarrior-tui"
+HUD="kitty --class $CLASS_NAME -e env VISUAL=nvim EDITOR=nvim taskwarrior-tui"
 HUD_OPTIONS="-w 90ppt -h 60ppt -hp center -vp bottom -f"
 
-if i3-msg -t get_tree | grep -q $CLASS_NAME; then
+if i3-msg -t get_tree | grep "$CLASS_NAME" >/dev/null; then
   hud-scratchpad $HUD_OPTIONS --selector "class=$CLASS_NAME"
 else
   eval "$HUD" &
