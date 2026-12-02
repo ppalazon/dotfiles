@@ -36,6 +36,12 @@ Each entry explains why one config decision exists. If a why is wrong or a decis
 | ----- | ---- | --- | --------- |
 | `AGENTS.md` rule, normalized across `scripts/bin/sh` | `#!/usr/bin/env bash` resolves `bash` through `$PATH`. | The shebang works on systems where `bash` does not sit at `/bin/bash`. | If a script uses the `#!/bin/bash` shebang, the script fails on systems without `/bin/bash`. |
 
+### `taskwarrior-tui` forces nvim
+
+| Where | What | Why | Breaks if |
+| ----- | ---- | --- | --------- |
+| `base/.bash.d/bash_aliases.sh` alias and `scripts/bin/sh/hud-tasks` | Both set `VISUAL=nvim` and `EDITOR=nvim` for `taskwarrior-tui` only. | The `e` key runs `task edit`, which uses `$VISUAL` before `$EDITOR`. `.bashrc` sets `VISUAL=kate`, so without these settings a GUI editor opens. | If `taskwarrior-tui` starts another way, such as a new launcher, the settings do not apply and `kate` opens. |
+
 ## GPG
 
 ### gpg-agent cache and SSH support

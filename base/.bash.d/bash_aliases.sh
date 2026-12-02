@@ -49,6 +49,9 @@ alias comcast="docker run --rm --pid=host --privileged -v /var/run/docker.sock:/
 alias ssh='TERM=xterm-256color ssh'
 #alias systemctl='sudo systemctl'
 
+# taskwarrior-tui edits tasks with `task edit`, which prefers $VISUAL (kate) over $EDITOR
+alias taskwarrior-tui='VISUAL=nvim EDITOR=nvim taskwarrior-tui'
+
 # Update local pip, https://dougie.io/answers/pip-update-all-packages/
 alias pip-upgrade="pip freeze --user | cut -d'=' -f1 | xargs -n1 pip install -U"
 
