@@ -282,3 +282,8 @@ esac
 if command -v lvh-yard >/dev/null 2>&1; then
   eval "$(lvh-yard completions bash)"
 fi
+
+# Add JanusHDL tool
+if [ -d "$HOME/tools/janushdl" ]; then
+  path_append "$HOME/tools/janushdl/bin"
+fi
