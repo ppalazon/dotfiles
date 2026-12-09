@@ -43,13 +43,20 @@ This repo is a [GNU stow](https://www.gnu.org/software/stow/) tree. Each top-lev
 
 ## Documentation (mkdocs)
 
+- Documentation is agent-authored and request-driven. Write or revise docs only when the user requests documentation work.
+- If a code change invalidates an existing article, report the affected page and behavior without silently editing it.
+- Read the `technical-writing` skill before drafting documentation and `reviewing-technical-prose` before delivering it.
+- Write workstation workflow articles: one real task per page, organized around the user's goal rather than individual tools or config files.
+- Start with the outcome and entry point: the command, keybinding, or event that starts the workflow.
+- Cover prerequisites, actions, tool handoffs, persistent state, and the observable result. Include verification and recovery for relevant failure paths.
+- Use direct, schematic English: short sentences, descriptive headings, numbered actions, and exact commands or keybindings. Omit filler and closing summaries.
+- Use Mermaid diagrams for branching workflows, interactions between tools, or state transitions. Use numbered lists for simple linear procedures.
+- Keep diagrams in `mermaid` fences supported by `pymdownx.superfences`. Let diagrams show the flow and prose explain constraints; avoid duplicating each step.
+- Ground prose and diagram arrows in the actual configs and scripts. Link to source paths; label unknowns instead of inventing behavior or motives.
+- Extend an existing article when it owns the workflow. Link to shared details instead of maintaining duplicate explanations or per-config inventories.
 - Docs live in `docs/`, built with `mkdocs material` to `site/` (gitignored build output).
 - When adding or renaming a doc page, update the `nav:` section in `mkdocs.yml` in the same change.
-- Use mermaid diagrams via `pymdownx.superfences` with the `mermaid` fence.
-- Verify doc changes with `mkdocs build` before finishing.
-- Docs are personal memory aids written by the `docs-writer` subagent. Two document types per Diataxis: **how-to guides** (task-oriented, real commands/keybindings, one scenario per page) and **reference** (per-config "why" entries: where, what, why, breaks-if). No tutorials or standalone explanation.
-- Voice is impersonal and factual, written with the `simple-english` skill (ASD-STE100, pragmatic mode): 20-word procedural / 25-word descriptive sentence limits, one word one meaning, active voice, approved modals only (`can`, `will`, `must`). Banned: AI-tells such as "In today's ...", "Moreover", "It's important to note", hedging ("probably", "might"), superlatives ("seamless", "robust"), closing summary paragraphs, and placeholder content.
-- Ground every doc in the actual config/script it describes; if the "why" is not visible in the repo, ask the user instead of inventing one.
+- Verify documentation changes with `mkdocs build` before finishing.
 
 ## Verification
 
