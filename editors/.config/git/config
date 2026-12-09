@@ -1,72 +1,87 @@
 [alias]
 	identity = "! git config user.name \"$(git config user.$1.name)\"; git config user.email \"$(git config user.$1.email)\"; git config user.signingkey \"$(git config user.$1.signingkey)\"; :"
 	lo = log --graph --decorate --all --format='%C(auto)%h [%G?] %d %s'
+	pushf = push --force-with-lease --force-if-includes
 
 [format]
   pretty = format:%C(auto)%h [%G?] %d %s
 
 [color]
-    ui = true
+  ui = true
 
 [color "branch"]
-    current = yellow reverse
-    local = yellow
-    remote = green
+  current = yellow reverse
+  local = yellow
+  remote = green
 
 [color "diff"]
-    meta = yellow bold
-    frag = magenta bold
-    old = red bold
-    new = green bold
+  meta = yellow bold
+  frag = magenta bold
+  old = red bold
+  new = green bold
 
 [color "status"]
-    added = yellow
-    changed = green
-    untracked = red
+  added = yellow
+  changed = green
+  untracked = red
 
 [user]
 	useConfigOnly = true
 
 [include]
-    path = ~/.config/git/identities.conf
-  
+  path = ~/.config/git/identities.conf
+
 [pull]
 	rebase = false
+	ff = only # git pull only fast-forwards. If your branch and the remote have diverged, it stops and lets you decide between merge and rebase, instead of silently creating a merge commit.
 [init]
 	defaultBranch = main
 
 # https://github.com/dandavison/delta
 
 [pager]
-    diff = delta
-    log = delta
-    reflog = delta
-    show = delta
+  diff = delta
+  log = delta
+  reflog = delta
+  show = delta
 
 [interactive]
-    diffFilter = delta --color-only --features=interactive
+  diffFilter = delta --color-only --features=interactive
 
 [delta]
-    features = side-by-side line-numbers decorations
-    syntax-theme = Dracula
-    plus-style = syntax "#003800"
-    minus-style = syntax "#3f0001"
+  features = side-by-side line-numbers decorations
+  syntax-theme = Dracula
+  plus-style = syntax "#003800"
+  minus-style = syntax "#3f0001"
 
 [delta "decorations"]
-    commit-decoration-style = bold yellow box ul
-    file-style = bold yellow ul
-    file-decoration-style = none
-    hunk-header-decoration-style = cyan box ul
+  commit-decoration-style = bold yellow box ul
+  file-style = bold yellow ul
+  file-decoration-style = none
+  hunk-header-decoration-style = cyan box ul
 
 [delta "line-numbers"]
-    line-numbers-left-style = cyan
-    line-numbers-right-style = cyan
-    line-numbers-minus-style = 124
-    line-numbers-plus-style = 28
+  line-numbers-left-style = cyan
+  line-numbers-right-style = cyan
+  line-numbers-minus-style = 124
+  line-numbers-plus-style = 28
 
 [core]
 	autocrlf = input
 	excludesfile = ~/.config/git/ignore
 
-# [commit]
-#   gpgSign = true
+[push]
+	autoSetupRemote = true # The first git push on a new branch sets the upstream. No more --set-upstream origin feature error message.
+[fetch]
+	prune = true # Remote-tracking branches that were deleted on the server disappear locally on fetch.
+[merge]
+	conflictStyle = zdiff3 # Conflict markers also show the common ancestor. You see what both sides changed, not just what they ended up with. This one setting made conflicts much less confusing for me.
+[diff]
+	algorithm = histogram # Often produces more readable diffs than the default, especially when code was moved around.
+[rerere]
+	enabled = true # Git remembers how you resolved a conflict and reapplies the resolution next time. More on that in the next section.
+[rebase]
+	autoSquash = true # git rebase -i automatically moves fixup! commits to the right place.
+	updateRefs = true # When rebasing a stack of branches, Git moves every branch label in the stack, not only the one you are on.
+[branch]
+	sort = -committerdate # git branch lists recently used branches first.
