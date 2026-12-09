@@ -38,7 +38,7 @@ URxvt.letterSpace: -1
 
 !HiDPI
 !Xft.dpi: 96
-Xft.dpi: 144
+Xft.dpi: 140
 !Xft.autohint: 0
 Xft.lcdfilter:  lcddefault
 Xft.hintstyle:  hintslight
