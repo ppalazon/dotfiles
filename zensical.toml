@@ -1,0 +1,47 @@
+[project]
+site_name = "dotfiles"
+repo_name = "ppalazon/dotfiles"
+repo_url = "https://github.com/ppalazon/dotfiles"
+copyright = "Copyright &copy; 2026 Pablo Palazón"
+site_url = "https://ppalazon.github.io/dotfiles/"
+extra_css = ["stylesheets/system-fonts.css"]
+nav = [
+  { "Home" = "index.md" },
+  { "How-to" = [
+    { "Environments Source" = "env-source.md" },
+    { "Python Environment" = "python-direnv-pyenv.md" },
+    { "Export PDF from Obsidian" = "obsidian-pdf.md" },
+    { "Monitor layouts" = "monitor.md" },
+  ] },
+]
+
+[project.extra]
+homepage = "https://ppalazon.github.io/dotfiles/"
+generator = true
+social = [
+  { icon = "fontawesome/brands/github", link = "https://github.com/ppalazon/dotfiles" },
+]
+
+[project.theme]
+variant = "classic"
+font = false
+features = ["content.code.copy"]
+
+[project.theme.palette]
+primary = "blue grey"
+accent = "orange"
+
+[project.theme.icon]
+repo = "fontawesome/brands/github"
+
+[project.markdown_extensions]
+"pymdownx.highlight" = { anchor_linenums = true, line_spans = "__span", pygments_lang_class = true }
+"pymdownx.inlinehilite" = {}
+"pymdownx.snippets" = {}
+"pymdownx.superfences" = { custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+] }
+
+[project.plugins.search]
+
+[project.plugins.social]

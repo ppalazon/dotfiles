@@ -1,0 +1,22 @@
+[tools]
+python = "3.14.5"
+
+[settings]
+python.venv_stdlib = true
+
+[env]
+_.python.venv = { path = ".venv", create = true }
+
+[tasks."docs:install"]
+description = "Install documentation dependencies"
+run = "python -m pip install -r requirements.txt"
+
+[tasks."docs:build"]
+description = "Build the documentation site"
+depends = ["docs:install"]
+run = "zensical build"
+
+[tasks."docs:serve"]
+description = "Preview the documentation site"
+depends = ["docs:install"]
+run = "zensical serve"

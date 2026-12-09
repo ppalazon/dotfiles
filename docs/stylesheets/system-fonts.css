@@ -1,0 +1,5 @@
+:root {
+  /* Use the Fontconfig alias, not Chromium's generic font preference. */
+  --md-text-font: "sans-serif";
+  --md-code-font: monospace;
+}

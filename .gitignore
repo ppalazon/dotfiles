@@ -2,10 +2,11 @@
 .stfolder/*
 _private/*
 
-# direnv
+# Python environment
 .direnv/
+.venv/
 
-# mkdocs
+# Zensical
 site/
 
 .cache/
