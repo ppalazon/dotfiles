@@ -86,9 +86,9 @@ for KEY_FILE in "${KEY_FILES[@]}"; do
   echo "Import test: $KEY_FILE"
 
   if GNUPGHOME="$TEST_GNUPG" gpg --import "$KEY_FILE" >/dev/null 2>&1; then
-    echo "  ✔ Import successful"
+    echo "  ✔ Test import successful"
   else
-    echo "  ❌ Import failed"
+    echo "  ❌ Test import failed"
     IMPORT_OK=false
   fi
 done
