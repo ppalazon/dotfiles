@@ -12,6 +12,7 @@ nav = [
     { "Python Environment" = "python-direnv-pyenv.md" },
     { "Export PDF from Obsidian" = "obsidian-pdf.md" },
     { "Monitor layouts" = "monitor.md" },
+    { "GPG keys" = "gpg-keys.md" },
   ] },
 ]
 

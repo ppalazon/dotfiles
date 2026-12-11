@@ -36,6 +36,10 @@ cd ~/dotfiles
 | `scripts` | `bin/sh` (bash) and `bin/py` (python) executables |
 | `_private` | Host-private config. Never committed or synced. |
 
+## Workflows
+
+- [Manage GPG keys for Git, pass, and SSH](gpg-keys.md): create identities, protect recovery files, configure SSH, publish public keys, and assess quantum threats.
+
 ## Disclaimer
 
 These dotfiles are tailored to one workstation workflow. They can fail on another machine without changes. Review the scripts before running them.
