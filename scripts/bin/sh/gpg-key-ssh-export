@@ -10,7 +10,7 @@ SSHCONTROL_FILE="${GNUPGHOME:-$HOME/.gnupg}/sshcontrol"
 }
 
 # Resolve fingerprint of target key
-FPR="$(gpg-key-fingerprint $KEY_INPUT)"
+FPR="$(gpg-key-fingerprint "$KEY_INPUT")"
 
 if [[ -z "$FPR" ]]; then
   echo "Error: Key not found: $KEY_INPUT"
@@ -36,8 +36,21 @@ if ! has_auth_subkey "$FPR"; then
   exit 1
 fi
 
+EMAIL="$(
+  gpg --list-options show-only-fpr-mbox --list-keys "$FPR" 2>/dev/null |
+    awk '!found { sub(/^[^[:space:]]+[[:space:]]+/, ""); print; found=1 }'
+)"
+
+[[ -n "$EMAIL" ]] || {
+  echo "Error: no email address found for $FPR" >&2
+  exit 1
+}
+
+PUBKEY="$(gpg --export-ssh-key "$FPR")"
+read -r KEY_TYPE KEY_DATA _ <<< "$PUBKEY"
+
 echo "SSH public key:"
-gpg --export-ssh-key $FPR
+printf '%s %s %s\n' "$KEY_TYPE" "$KEY_DATA" "$EMAIL"
 
 echo
 echo

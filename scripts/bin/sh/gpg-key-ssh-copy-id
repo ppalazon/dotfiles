@@ -10,10 +10,20 @@ REMOTE="${2:-}"
 }
 
 # Resolve fingerprint
-FPR="$(gpg-key-fingerprint $KEY_INPUT)"
+FPR="$(gpg-key-fingerprint "$KEY_INPUT")"
 
 [[ -n "$FPR" ]] || {
   echo "Error: key not found: $KEY_INPUT"
+  exit 1
+}
+
+EMAIL="$(
+  gpg --list-options show-only-fpr-mbox --list-keys "$FPR" 2>/dev/null |
+    awk '!found { sub(/^[^[:space:]]+[[:space:]]+/, ""); print; found=1 }'
+)"
+
+[[ -n "$EMAIL" ]] || {
+  echo "Error: no email address found for $FPR" >&2
   exit 1
 }
 
@@ -24,6 +34,9 @@ PUBKEY="$(gpg --export-ssh-key "$FPR")"
   echo "Error: failed to export SSH public key for $FPR"
   exit 1
 }
+
+read -r KEY_TYPE KEY_DATA _ <<< "$PUBKEY"
+PUBKEY="$KEY_TYPE $KEY_DATA $EMAIL"
 
 echo "Target key fingerprint: $FPR"
 echo
@@ -49,7 +62,22 @@ printf '%s\n' "$PUBKEY" | ssh "$REMOTE" '
   mkdir -p "$ssh_dir"
   touch "$auth_keys"
 
-  if grep -qxF "$pubkey" "$auth_keys"; then
+  if awk -v wanted="$pubkey" -f - "$auth_keys" <<"AWK"
+    BEGIN { split(wanted, key) }
+    {
+      line = $0
+      sub(/^[ \t]+/, "", line)
+      if (line ~ /^#/) next
+      split(line, fields, /[ \t]+/)
+      if (fields[1] != key[1]) {
+        sub(/^([^ \t"]|"([^"\\]|\\.)*")+[ \t]+/, "", line)
+        split(line, fields, /[ \t]+/)
+      }
+      if (fields[1] == key[1] && fields[2] == key[2]) found = 1
+    }
+    END { exit !found }
+AWK
+  then
     echo "Key already installed"
     exit 0
   fi
