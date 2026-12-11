@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+show_help() {
+  cat <<EOF
+Usage: $(basename "$0") [--only-contributed] [--list] <old-email> [directory ...]
+
+Check effective author and committer emails in working repositories.
+Directories default to \$HOME. Email matching is exact and case-sensitive.
+Includes nested repositories, submodules, and linked worktrees.
+Does not inspect bare repositories or file contents.
+Directory symlinks are not traversed; pass them explicitly as roots.
+
+--only-contributed: only report matches if a reachable commit has old-email
+as its author or committer. Uses all local refs without fetching.
+Shallow or pruned history can hide earlier contributions.
+
+--list: print each matching repository once as a shell-escaped path.
+Summary and diagnostics go to stderr. Exit status 2 still means incomplete.
+
+Read-only. Git configuration and identity environment overrides are honored.
+Exit status: 0 = no matches; 1 = matches; 2 = invalid input or incomplete audit.
+
+Examples:
+  $(basename "$0") old@example.org
+  $(basename "$0") old@example.org ~/projects ~/work
+  git check-email --only-contributed old@example.org ~/projects
+  git check-email --only-contributed --list old@example.org ~/projects
+EOF
+}
+
+ONLY_CONTRIBUTED=0
+LIST_ONLY=0
+while (( $# )); do
+  case "$1" in
+    --only-contributed)
+      ONLY_CONTRIBUTED=1
+      shift
+      ;;
+    --list)
+      LIST_ONLY=1
+      shift
+      ;;
+    -h|--help)
+      show_help
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      printf '❌ Unknown option: %s\n' "$1" >&2
+      show_help >&2
+      exit 2
+      ;;
+    *) break ;;
+  esac
+done
+
+[[ $# -ge 1 && -n "$1" ]] || {
+  show_help >&2
+  exit 2
+}
+OLD_EMAIL="$1"
+shift
+
+if (( $# )); then
+  ROOTS=("$@")
+else
+  ROOTS=("$HOME")
+fi
+
+for INDEX in "${!ROOTS[@]}"; do
+  [[ -d "${ROOTS[INDEX]}" ]] || {
+    printf '❌ Not a directory: %q\n' "${ROOTS[INDEX]}" >&2
+    exit 2
+  }
+  if ! IFS= read -r -d '' ROOT < <(realpath -e -z -- "${ROOTS[INDEX]}"); then
+    printf '❌ Could not resolve directory: %q\n' "${ROOTS[INDEX]}" >&2
+    exit 2
+  fi
+  ROOTS[INDEX]="$ROOT"
+done
+
+# A git-prefixed invocation may inherit another repository's location.
+# Retain identity/config overrides, but locate each repository independently.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
+
+has_contributed() {
+  local repo="$1" role commit
+
+  for role in author committer; do
+    if ! commit=$(git -C "$repo" log --all --no-use-mailmap --no-show-signature \
+      --fixed-strings "--$role=<$OLD_EMAIL>" --max-count=1 --format=%H); then
+      return 2
+    fi
+    if [[ -n "$commit" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+audit_repositories() {
+  local marker repo role identity repo_matches repo_failed history_status
+  local checked=0 matched=0 failed=0 skipped=0 discovered=0
+  local summary_fd=1
+  local -A seen=()
+  local -a matching_roles=()
+
+  if (( LIST_ONLY )); then
+    summary_fd=2
+  fi
+
+  while IFS= read -r -d '' marker; do
+    repo="${marker%/.git}"
+    [[ -z "${seen[$repo]+present}" ]] || continue
+    seen["$repo"]=1
+    discovered=$((discovered + 1))
+
+    if (( ONLY_CONTRIBUTED )); then
+      history_status=0
+      has_contributed "$repo" || history_status=$?
+      if (( history_status == 1 )); then
+        skipped=$((skipped + 1))
+        continue
+      elif (( history_status != 0 )); then
+        printf '⚠️ %q: could not inspect contribution history\n' "$repo" >&2
+        checked=$((checked + 1))
+        failed=$((failed + 1))
+        continue
+      fi
+    fi
+
+    checked=$((checked + 1))
+    repo_matches=0
+    repo_failed=0
+    matching_roles=()
+
+    for role in AUTHOR COMMITTER; do
+      if identity=$(git -C "$repo" var "GIT_${role}_IDENT"); then
+        if [[ "$identity" == *"<$OLD_EMAIL>"* ]]; then
+          matching_roles+=("$role")
+        fi
+      else
+        printf '⚠️ %q [%s]: could not resolve the commit identity\n' "$repo" "$role" >&2
+        repo_failed=1
+      fi
+    done
+
+
+    if (( ${#matching_roles[@]} )); then
+      repo_matches=1
+      if (( LIST_ONLY )); then
+        printf '%q\n' "$repo"
+      else
+        for role in "${matching_roles[@]}"; do
+          printf '⚠️ %q [%s]: %s\n' "$repo" "$role" "$OLD_EMAIL"
+        done
+      fi
+    fi
+
+    matched=$((matched + repo_matches))
+    failed=$((failed + repo_failed))
+  done
+
+  if (( discovered == 0 )); then
+    echo "⚠️ No working repositories found." >&2
+    return 2
+  fi
+
+  printf '🔎 Checked %d repositories; %d use the old email; %d could not be fully checked.\n' \
+    "$checked" "$matched" "$failed" >&"$summary_fd"
+  if (( ONLY_CONTRIBUTED )); then
+    printf '➖ Ignored %d repositories without commits authored or committed as %s.\n' \
+      "$skipped" "$OLD_EMAIL" >&"$summary_fd"
+  fi
+  if (( failed )); then
+    return 2
+  fi
+  if (( matched )); then
+    return 1
+  fi
+  return 0
+}
+
+if find "${ROOTS[@]}" -name .git -prune -print0 | audit_repositories; then
+  exit 0
+else
+  STATUSES=("${PIPESTATUS[@]}")
+  if (( STATUSES[0] != 0 )); then
+    echo "⚠️ Repository discovery failed; results may be incomplete." >&2
+    exit 2
+  fi
+  exit "${STATUSES[1]}"
+fi
