@@ -1,0 +1,3 @@
+# Herdr already notifies when its OMP lifecycle integration reports completion.
+completion:
+  notify: "off"
