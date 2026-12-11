@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ $# -eq 2 && -n "$1" && -n "$2" ]] || {
+  echo "Usage: $0 <key-id|email|fingerprint> <new-uid>" >&2
+  exit 1
+}
+
+# Enforce the identity convention, not the full set of UIDs OpenPGP permits.
+TEXT_PATTERN='[^[:space:]()<>]([^()<>]*[^[:space:]()<>])?'
+UID_PATTERN="^$TEXT_PATTERN( \\($TEXT_PATTERN\\))? <[^[:space:]()<>@]+@[^[:space:]()<>@]+>$"
+if [[ "$2" =~ [[:cntrl:]] || ! "$2" =~ $UID_PATTERN ]]; then
+  echo "❌ Invalid UID. Use: Name <email@example.org> or Name (comment) <email@example.org>." >&2
+  exit 1
+fi
+
+# GnuPG rejects ambiguous key selectors and requires the secret primary key.
+gpg --quick-add-uid "$1" "$2"
+echo "✅ User ID added."
+
+# Refresh per-UID validity using existing trust assignments, not new ownertrust.
+gpg --check-trustdb

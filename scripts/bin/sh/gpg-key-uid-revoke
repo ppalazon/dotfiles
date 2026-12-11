@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ $# -eq 2 && -n "$1" && -n "$2" ]] || {
+  echo "Usage: $0 <key-id|email|fingerprint> <uid>" >&2
+  exit 1
+}
+
+KEY_INPUT="$1"
+USER_ID="$2"
+
+echo "Key: $KEY_INPUT"
+echo "User ID: $USER_ID"
+echo "⚠️ Revocation must be shared by publishing the updated public key."
+read -r -p "Revoke this user ID? [y/N] " REPLY
+if [[ ! "$REPLY" =~ ^[Yy]$ ]]; then
+  echo "⚠️ Aborting."
+  exit 0
+fi
+
+# GnuPG rejects ambiguous selectors and protects the last valid UID.
+gpg --quick-revoke-uid "$KEY_INPUT" "$USER_ID"
+echo "✅ User ID revoked. Publish the updated public key to share the revocation."

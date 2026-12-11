@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ $# -eq 2 && -n "$1" && -n "$2" ]] || {
+  echo "Usage: $0 <key-id|email|fingerprint> <exact-uid>" >&2
+  exit 1
+}
+
+KEY_INPUT="$1"
+USER_ID="$2"
+KEY_INFO="$(gpg --with-colons --list-options show-unusable-uids --list-keys "$KEY_INPUT")"
+FPRS=()
+WANT_FPR=0
+UID_COUNT=0
+VALID_UID_COUNT=0
+TARGET_VALID=0
+UID_HASH=""
+
+while IFS=: read -r -a FIELDS; do
+  case "${FIELDS[0]}" in
+    pub) WANT_FPR=1 ;;
+    fpr)
+      if (( WANT_FPR )); then
+        FPRS+=("${FIELDS[9]}")
+        WANT_FPR=0
+      fi
+      ;;
+    uid)
+      UID_COUNT=$((UID_COUNT + 1))
+      UID_VALID=1
+      case "${FIELDS[1]}" in
+        r|e|i) UID_VALID=0 ;;
+      esac
+      VALID_UID_COUNT=$((VALID_UID_COUNT + UID_VALID))
+      # Decode GnuPG's C-string escapes without evaluating UID text as code.
+      printf -v LISTED_UID '%b' "${FIELDS[9]}"
+      if [[ "$LISTED_UID" == "$USER_ID" ]]; then
+        UID_HASH="${FIELDS[7]}"
+        TARGET_VALID="$UID_VALID"
+      fi
+      ;;
+  esac
+done <<< "$KEY_INFO"
+
+[[ ${#FPRS[@]} -eq 1 ]] || {
+  echo "❌ Key selector must match exactly one key. Use its full primary fingerprint." >&2
+  exit 1
+}
+FPR="${FPRS[0]}"
+
+[[ -n "$UID_HASH" ]] || {
+  echo "❌ Exact user ID not found on $FPR: $USER_ID" >&2
+  exit 1
+}
+
+if (( UID_COUNT < 2 || (TARGET_VALID && VALID_UID_COUNT < 2) )); then
+  echo "❌ Cannot remove the last remaining or last valid user ID." >&2
+  exit 1
+fi
+
+echo "Key fingerprint: $FPR"
+echo "User ID: $USER_ID"
+echo "⚠️ Removal affects only this local keyring. Revoke published UIDs instead."
+read -r -p "Remove this user ID locally? [y/N] " REPLY
+if [[ ! "$REPLY" =~ ^[Yy]$ ]]; then
+  echo "⚠️ Aborting."
+  exit 0
+fi
+
+# Select by UID hash, not a mutable menu index or untrusted editor commands.
+printf 'uid %s\ndeluid\ny\nsave\n' "$UID_HASH" |
+  gpg --batch --no-tty --command-fd 0 --edit-key "$FPR"
+
+# The editor can exit successfully after refusing a command; verify removal.
+KEY_INFO="$(gpg --with-colons --list-options show-unusable-uids --list-keys "$FPR")"
+if awk -F: -v hash="$UID_HASH" '
+  $1 == "uid" && $8 == hash { found=1 }
+  END { exit !found }
+' <<< "$KEY_INFO"; then
+  echo "❌ User ID was not removed." >&2
+  exit 1
+fi
+
+echo "✅ User ID removed locally. Published copies are unchanged."

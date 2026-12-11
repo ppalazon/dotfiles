@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ $# -eq 2 && -n "$1" && -n "$2" ]] || {
+  echo "Usage: $0 <key-id|email|fingerprint> <existing-uid>" >&2
+  exit 1
+}
+
+# GnuPG requires the secret primary key and rejects ambiguous key selectors.
+gpg --quick-set-primary-uid "$1" "$2"
+echo "✅ Primary user ID set."
+
+# Refresh UID validity without changing ownertrust.
+gpg --check-trustdb

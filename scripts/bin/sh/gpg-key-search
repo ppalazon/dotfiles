@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+show_help() {
+  cat <<EOF
+Usage: $(basename "$0") <fingerprint> [https://keyserver|hkps://keyserver ...]
+
+Search keys.openpgp.org, keyserver.ubuntu.com, and keys.mailvelope.com by default.
+Supply servers to search those instead. Only encrypted HTTPS/HKPS is accepted.
+Use a full 40- or 64-digit hexadecimal fingerprint; spaces and 0x are accepted.
+
+Read-only: no keys are imported or refreshed. Each server sees the fingerprint.
+Exit status: 0 = found on any server; 1 = absent on all servers;
+             2 = invalid input or a lookup failed and no match was found.
+EOF
+}
+
+if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then
+  show_help
+  exit 0
+fi
+
+(( $# >= 1 )) || {
+  show_help >&2
+  exit 2
+}
+
+FPR="${1//[[:space:]]/}"
+FPR="${FPR#0x}"
+FPR="${FPR#0X}"
+[[ "$FPR" =~ ^([0-9A-Fa-f]{40}|[0-9A-Fa-f]{64})$ ]] || {
+  echo "❌ Use a full 40- or 64-digit hexadecimal fingerprint, not a key ID or email." >&2
+  exit 2
+}
+FPR="${FPR^^}"
+shift
+
+if (( $# )); then
+  SERVERS=("$@")
+else
+  SERVERS=(
+    https://keys.openpgp.org
+    https://keyserver.ubuntu.com
+    https://keys.mailvelope.com
+  )
+fi
+
+SERVER_PATTERN='^https://[^/?#@[:space:]]+(/[^?#[:space:]]*)?$'
+for INDEX in "${!SERVERS[@]}"; do
+  SERVER="${SERVERS[$INDEX]}"
+  if [[ "$SERVER" == hkps://* ]]; then
+    SERVER="https://${SERVER#hkps://}"
+  fi
+  [[ "$SERVER" =~ $SERVER_PATTERN ]] || {
+    echo "❌ Invalid keyserver URL: $SERVER. Use https:// or hkps:// without credentials, queries, or fragments." >&2
+    exit 2
+  }
+  SERVERS[INDEX]="${SERVER%/}"
+done
+
+for COMMAND in curl gpg; do
+  command -v "$COMMAND" >/dev/null || {
+    echo "❌ Required command not found: $COMMAND" >&2
+    exit 2
+  }
+done
+
+umask 077
+WORKDIR="$(mktemp -d)"
+trap 'rm -rf "$WORKDIR"' EXIT
+mkdir "$WORKDIR/gnupg"
+FOUND=0
+FAILED=0
+
+printf '🔎 Fingerprint: %s\n' "$FPR"
+for SERVER in "${SERVERS[@]}"; do
+  URL="$SERVER/pks/lookup?op=get&search=0x$FPR"
+  if ! HTTP_STATUS="$(curl --disable --silent --show-error --location \
+    --proto '=https' --proto-redir '=https' \
+    --connect-timeout 3 --max-time 8 --max-filesize 10485760 \
+    --output "$WORKDIR/key.asc" --write-out '%{http_code}' --url "$URL")"; then
+    printf '⚠️ %s: request failed\n' "$SERVER" >&2
+    FAILED=1
+    continue
+  fi
+
+  case "$HTTP_STATUS" in
+    404)
+      printf '➖ %s: not found\n' "$SERVER"
+      ;;
+    200)
+      if ! KEY_INFO="$(gpg --no-options --homedir "$WORKDIR/gnupg" --batch \
+        --with-colons --show-keys "$WORKDIR/key.asc" 2>/dev/null)"; then
+        printf '⚠️ %s: invalid or unsupported OpenPGP response\n' "$SERVER" >&2
+        FAILED=1
+        continue
+      fi
+      if awk -F: -v fpr="$FPR" '
+        $1 == "fpr" && toupper($10) == fpr { found=1 }
+        END { exit !found }
+      ' <<< "$KEY_INFO"; then
+        printf '✅ %s: found\n   %s\n' "$SERVER" "$URL"
+        FOUND=1
+      else
+        printf '⚠️ %s: response does not contain the requested fingerprint\n' "$SERVER" >&2
+        FAILED=1
+      fi
+      ;;
+    *)
+      printf '⚠️ %s: HTTP %s\n' "$SERVER" "$HTTP_STATUS" >&2
+      FAILED=1
+      ;;
+  esac
+done
+
+if (( FOUND )); then
+  exit 0
+fi
+if (( FAILED )); then
+  exit 2
+fi
+exit 1
