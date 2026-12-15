@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+usage() {
+    echo "Usage: $0 <directory> <user> <group> <setgid: yes|no>"
+    exit 1
+}
+
+[[ $# -eq 4 ]] || usage
+
+DIRECTORY="$1"
+OWNER="$2"
+GROUP="$3"
+SETGID="$4"
+
+# Validate directory
+if [[ ! -d "$DIRECTORY" ]]; then
+    echo "Error: Directory '$DIRECTORY' does not exist."
+    exit 1
+fi
+
+DIRECTORY=$(realpath -- "$DIRECTORY")
+
+# Protect critical system directories
+case "$DIRECTORY" in
+    /|/etc|/usr|/var|/home|/root|/boot|/dev|/proc|/sys|/run|/tmp|/bin|/sbin|/lib|/lib64)
+        echo "Error: Refusing to modify '$DIRECTORY'."
+        exit 1
+        ;;
+esac
+
+# Validate user
+if ! id "$OWNER" >/dev/null 2>&1; then
+    echo "Error: User '$OWNER' does not exist."
+    exit 1
+fi
+
+# Validate group
+if ! getent group "$GROUP" >/dev/null; then
+    echo "Error: Group '$GROUP' does not exist."
+    exit 1
+fi
+
+# Determine directory permissions
+case "$SETGID" in
+    yes)
+        DIR_MODE="2775"
+        DIR_SYMBOLIC="drwxrwsr-x"
+        ;;
+    no)
+        DIR_MODE="00775"
+        DIR_SYMBOLIC="drwxrwxr-x"
+        ;;
+    *)
+        echo "Error: Setgid must be 'yes' or 'no'."
+        exit 1
+        ;;
+esac
+
+FILE_MODE="0664"
+
+# Display planned changes
+echo
+echo "WARNING: Recursive ownership and permission changes"
+echo "--------------------------------------------------"
+printf "Directory:   %s\n" "$DIRECTORY"
+printf "Owner:       %s\n" "$OWNER"
+printf "Group:       %s\n" "$GROUP"
+printf "Setgid:      %s\n" "$SETGID"
+printf "Files:       %s (-rw-rw-r--)\n" "$FILE_MODE"
+printf "Directories: %s (%s)\n" "$DIR_MODE" "$DIR_SYMBOLIC"
+echo
+echo "Existing ownership and permissions will be overwritten."
+echo "Symbolic links and nested filesystems will not be modified."
+echo
+
+# Require interactive confirmation
+read -r -p "Type the full directory path to confirm: " CONFIRMATION
+
+if [[ "$CONFIRMATION" != "$DIRECTORY" ]]; then
+    echo "Confirmation does not match. Operation cancelled."
+    exit 1
+fi
+
+set -x
+
+# Set ownership of regular files and directories
+find "$DIRECTORY" -xdev \
+    \( -type f -o -type d \) \
+    -exec chown --no-dereference -- "$OWNER:$GROUP" {} +
+
+# Set file permissions
+find "$DIRECTORY" -xdev -type f \
+    -exec chmod "$FILE_MODE" {} +
+
+# Set directory permissions
+find "$DIRECTORY" -xdev -type d \
+    -exec chmod "$DIR_MODE" {} +
+
+set +x
+
+echo "Ownership and permissions successfully updated."
