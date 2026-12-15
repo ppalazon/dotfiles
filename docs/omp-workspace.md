@@ -268,6 +268,100 @@ The gate is a check on your own mistakes, not an enforcement boundary:
 
 Signing with your real key, including the pinentry prompt, is untested here. The scripts and hooks are covered by a test with a throwaway key.
 
+## Show agent state in Herdr
+
+Start `omp-workspace` in a [Herdr](https://herdr.dev/tui/) pane, and the launcher reports the session to Herdr as `omp-workspace` with the state idle, working or blocked. No setup is needed beyond the [host setup](#set-up-the-host). Outside Herdr, and in `omp-workspace shell`, the launcher reports nothing and starts the sandbox as before. The relay tests cover the launcher side. The display in Herdr is untested (see [Check the state in a live pane](#check-the-state-in-a-live-pane)).
+
+Herdr stays on the host. The sandbox gets no Herdr socket and no `HERDR_*` variables. It gets one write-only pipe, and the launcher relays the reports that arrive on it.
+
+```mermaid
+sequenceDiagram
+    participant W as Isolated OMP
+    participant L as Launcher on the host
+    participant H as Herdr
+    W->>L: State report on the one-way pipe
+    alt Report names idle, working or blocked
+        L->>H: Report the state of this pane
+    else Report is malformed or names another state
+        L->>L: Drop the report
+    end
+    Note over L,H: A failing or slow Herdr call is ignored
+    W-->>L: Session ends
+    L->>H: Release the pane
+```
+
+### Relay activation and reported states
+
+The launcher turns the relay on when `HERDR_ENV` is `1`, `HERDR_PANE_ID` is a plain pane id such as `w1:p2`, and `HERDR_BIN_PATH` is an absolute path to an executable file. When all three hold, the launcher does the following:
+
+- It adds the [`herdr-state.ts`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/extensions/herdr-state.ts) extension to the OMP command line with an explicit `-e`. `--no-extensions` stays on, so OMP loads nothing else.
+- It opens a pipe, gives the sandbox the write end as file descriptor 3 and sets `OMP_WORKSPACE_HERDR_FD=3`. It still closes every other descriptor above stderr.
+- It stays running as the parent of the sandbox instead of replacing itself with it. It ignores SIGINT, SIGQUIT and SIGTSTP, forwards SIGTERM and SIGHUP to the sandbox, and returns the sandbox's exit status.
+
+The extension reports for the main agent only. Subagents never report.
+
+| OMP event | Reported state |
+| --- | --- |
+| Session start | `idle` |
+| Agent start, turn start | `working` |
+| Agent end | `idle`, after a 250 ms delay that a new turn cancels |
+| `ask` tool call, tool approval request | `blocked` until the call returns or the approval resolves |
+
+The launcher checks every line before it calls Herdr. It accepts a JSON object whose `state` is `idle`, `working` or `blocked`. An optional `message` must be a string. The launcher replaces non-printing characters in the message and cuts it to 120 characters. It drops lines over 1,024 bytes and everything else that fails these checks. When several reports arrive together, it sends only the newest.
+
+Each call carries the fixed source and agent name `omp-workspace` and the pane id from the host environment. When the sandbox exits, the launcher releases the pane.
+
+### Check the state in a live pane
+
+The [relay tests](#verify-and-recover-project-work) use a fake `herdr`. The steps below have not run in a live Herdr pane, and no test has loaded the extension in OMP.
+
+1. In a Herdr pane, start the workspace:
+
+   ```bash
+   cd <project>
+   omp-workspace
+   ```
+
+2. From another Herdr pane, list the agents:
+
+   ```bash
+   herdr agent list
+   ```
+
+   Expect an agent named `omp-workspace` in the state idle.
+3. Send a prompt in the workspace. Expect `working` in the list while OMP works, and `idle` after the turn ends. Expect `blocked` while an `ask` question waits for you.
+4. Quit OMP. Expect the agent to leave the list.
+
+### Limits
+
+The statements about Herdr below follow its guide [Add Herdr support to your agent](https://herdr.dev/tui/docs/add-herdr-support/) for Herdr 0.9.5.
+
+- The launcher reports no resume command, because Herdr would run it in the pane on the host, outside the sandbox. Herdr therefore does not restore the session after a Herdr server restart.
+- The sandboxed agent controls the state and message of its own pane. It cannot address another pane or change the agent name.
+- A launcher stopped with SIGKILL cannot release the pane. Herdr clears the entry when the pane returns to an idle shell prompt, usually within seconds.
+- Herdr failures never reach the workspace. Each Herdr call has a 2 second timeout, and the launcher ignores its errors. A broken Herdr shows as a missing agent.
+- The native Herdr OMP integration (`herdr integration install omp`) does not apply here. The sandbox loads no discovered extensions and cannot see `~/.omp`.
+- Completion alerts depend on Herdr acting on the reported state. Inside the sandbox, `PI_NO_DESKTOP_NOTIFY=1` is set, and the `PI_CONFIG_FILES` setting that [`herdr-notifications.sh`](https://github.com/ppalazon/dotfiles/blob/HEAD/base/.bash.d/herdr-notifications.sh) exports in host shells inside a Herdr pane is not passed in. Whether Herdr alerts for this source is untested.
+
+### Troubleshoot Herdr state
+
+**Symptom**: `herdr agent list` shows no `omp-workspace` agent for a running session.
+
+**Cause**: the relay is off, or no report reaches the launcher. The relay is off for `omp-workspace shell`, for a launch outside a Herdr pane, for an invalid `HERDR_PANE_ID` and for an unusable `HERDR_BIN_PATH`. A failure to load the extension is an untested cause.
+
+**Fix**: in the pane where you started the workspace, run the commands below before you launch again. Expect `1`, a pane id and an absolute path, then `executable`.
+
+```bash
+printf '%s\n' "$HERDR_ENV" "$HERDR_PANE_ID" "$HERDR_BIN_PATH"
+test -x "$HERDR_BIN_PATH" && echo executable
+```
+
+**Symptom**: The `omp-workspace` agent stays in the list after OMP exited.
+
+**Cause**: the launcher ended before it could release the pane, for example after SIGKILL.
+
+**Fix**: wait a few seconds. Herdr clears the entry when the pane returns to a shell prompt. This recovery is untested.
+
 ## Credential handoff
 
 The two [user units](https://github.com/ppalazon/dotfiles/tree/HEAD/systemd/.config/systemd/user/) keep the provider vault and broker bearer on the host. A workspace receives only the scoped client bearer in its environment.
@@ -298,7 +392,7 @@ The bearer cannot call gateway `/v1/usage` or `/v1/credentials/check`, or reques
 
 Bubblewrap mounts the selected project read/write at its canonical absolute path. It exposes `/usr` read-only, synthetic `/dev`, isolated `/proc`, fresh `/tmp` and `/run`, minimal account files, resolved DNS/TLS runtime files, curated configuration and this workspace's state-home.
 
-The host home, OMP credential store, SSH keys, other projects, host process table and inherited descriptors above stderr are absent. The launcher builds a fresh environment without host API keys, proxies, SSH agents, display or D-Bus variables. The dotfiles repository's private subtree is masked empty and read-only when the repository itself is selected.
+The host home, OMP credential store, SSH keys, other projects, host process table and inherited descriptors above stderr are absent. The one exception is the write-only report pipe that [Show agent state in Herdr](#show-agent-state-in-herdr) describes, and it exists only in a Herdr pane. The launcher builds a fresh environment without host API keys, proxies, SSH agents, display or D-Bus variables. The dotfiles repository's private subtree is masked empty and read-only when the repository itself is selected.
 
 Internet access deliberately shares the host network namespace. Host and LAN services remain reachable; network exfiltration is possible. Filesystem isolation cannot prevent network-mediated access to a service that exposes host files or actions.
 
@@ -312,8 +406,9 @@ The launcher rejects broad or sensitive selections, external Git metadata and li
 
 | Where (repository → host) | What | Why | Breaks if |
 | --- | --- | --- | --- |
-| `scripts/bin/py/omp-workspace` → `~/bin/py/omp-workspace` | Setup, path guards and the common shell/OMP sandbox builder. | The whole assistant and its children share one OS boundary. | Running plain `omp` bypasses isolation; missing Bubblewrap or namespaces stops launch. |
-| `tui/.config/omp-workspace/` → `~/.config/omp-workspace/` | Read-only config overlay, native provider overrides, rules, agents, commands and the curated skill catalog. | Stow's real target is mounted at `/opt/omp-workspace`, avoiding dangling host symlinks. | Missing curated files, including `agents/`, prevent launch; an extra OMP overlay can override behavior. |
+| `scripts/bin/py/omp-workspace` → `~/bin/py/omp-workspace` | Setup, path guards, the common shell/OMP sandbox builder and the Herdr state relay. | The whole assistant and its children share one OS boundary. | Running plain `omp` bypasses isolation; missing Bubblewrap or namespaces stops launch. |
+| `tui/.config/omp-workspace/` → `~/.config/omp-workspace/` | Read-only config overlay, native provider overrides, rules, agents, commands and the curated skill catalog. | Stow's real target is mounted at `/opt/omp-workspace`, avoiding dangling host symlinks. | Missing curated files, including `agents/` and `extensions/`, prevent launch; an extra OMP overlay can override behavior. |
+| `tui/.config/omp-workspace/extensions/herdr-state.ts` → `~/.config/omp-workspace/extensions/herdr-state.ts` | Extension that writes the main agent's state to the report pipe. The launcher loads it with `-e` only in a Herdr pane. | Herdr sees the state without a socket in the sandbox. | A missing file inside an existing `extensions/` directory is untested. |
 | `systemd/.config/systemd/user/omp-workspace-{broker,gateway}.service` → `~/.config/systemd/user/` | Default-profile host services on dedicated loopback ports. | Provider credentials stay outside workspace mounts. | Login failure, occupied ports or inactive units prevent model requests. |
 | Launcher-generated `~/.local/state/omp-workspace-gateway/` (not in Git) | Mode-0700 directory; mode-0600 `client.token` and `clients.json`. | The digest grant can change without token rotation. | Symlinked components, malformed tokens or unrelated grants cause setup to refuse. |
 | Launcher-generated `~/.local/state/omp-workspaces/<sha256-of-canonical-path>/home` (not in Git) | Per-project state mounted at `/home/omp`, including `.omp`, sessions, caches and extracted native addons. | State persists without mounting the host OMP store or another workspace. | Deleting it loses sessions and caches; changing the project path selects another state-home. |
@@ -417,6 +512,14 @@ bash tests/git-signing.sh
 ```
 
 They use a throwaway GnuPG key and local bare remotes. They cover listing and signing unpushed commits while pushed hashes, authors, subjects and trees stay unchanged, the refusals, a failed signing restoring the branch, a repository-local `gpg.program` that never runs, the pre-push gate, and the pass-through to a repository's own hooks.
+
+Run the Herdr relay tests from the same directory. They need no Bubblewrap:
+
+```bash
+bash tests/omp-workspace-reporter.sh
+```
+
+They replace `herdr` with a logging script and the sandbox with a plain child process. They cover the pane and agent name on every call, report order and the absence of a resume command. They also cover dropped and cleaned input, the release on exit, preserved exit codes, descriptor and signal handling, and the checks that turn the relay on. They do not load the extension in OMP or pass the pipe through Bubblewrap.
 
 Inspect a project's deterministic troubleshooting shell without starting the gateway or needing login:
 
