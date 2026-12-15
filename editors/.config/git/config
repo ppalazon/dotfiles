@@ -69,6 +69,7 @@
 [core]
 	autocrlf = input
 	excludesfile = ~/.config/git/ignore
+	hooksPath = ~/.config/git/hooks # Global hooks: pre-push rejects unsigned commits; the other hooks defer to each repo's own .git/hooks.
 
 [push]
 	autoSetupRemote = true # The first git push on a new branch sets the upstream. No more --set-upstream origin feature error message.

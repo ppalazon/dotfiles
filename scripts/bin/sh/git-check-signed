@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# git check-signed: report unpushed commits that lack a valid signature.
+
+usage() {
+  cat <<'EOF'
+Usage: git check-signed [-l|--list] [-q|--quiet] [-- <revision args>...]
+
+Checks the commits that are not pushed yet and exits 1 when any of them has no
+valid signature (status other than G or U).
+
+Without revision arguments it checks @{upstream}..HEAD, or every commit that no
+remote-tracking branch contains when the branch has no upstream.
+
+  -l, --list   Print only the full hashes of the unsigned commits, oldest first,
+               and exit 0
+  -q, --quiet  Print nothing when every commit is signed
+
+It refuses to run when the repository's own config can execute programs
+(core.fsmonitor, gpg.program, filters, ...), because a cloned repository or an
+agent working in it can set them. Set GIT_SIGNING_TRUST_LOCAL_CONFIG=1 to
+override.
+EOF
+}
+
+die() {
+  echo "❌ $*" >&2
+  exit 2
+}
+
+describe() {
+  case "$1" in
+    N) echo "unsigned" ;;
+    B) echo "bad signature" ;;
+    E) echo "cannot be verified (missing public key?)" ;;
+    X) echo "signature expired" ;;
+    Y) echo "signing key expired" ;;
+    R) echo "signing key revoked" ;;
+    *) echo "signature status $1" ;;
+  esac
+}
+
+list=false
+quiet=false
+while (($#)); do
+  case "$1" in
+    -h | --help) usage; exit 0 ;;
+    -l | --list) list=true ;;
+    -q | --quiet) quiet=true ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+  shift
+done
+
+git rev-parse --git-dir >/dev/null 2>&1 || die "not inside a Git repository"
+
+risky_keys='^(core\.fsmonitor|gpg\.(.+\.)?program|filter\..+|diff\..+\.(command|textconv)|merge\..+\.driver|include\.path|includeif\..+)$'
+if [[ "${GIT_SIGNING_TRUST_LOCAL_CONFIG:-}" != 1 ]]; then
+  risky=$(git config --show-scope --name-only --get-regexp "$risky_keys" \
+    | awk -F'\t' '$1 == "local" || $1 == "worktree" { print "  " $2 }' || true)
+  if [[ -n "$risky" ]]; then
+    echo "$risky" >&2
+    die "this repository's config can run programs (keys above); inspect it with 'git config --local --list', then remove them or set GIT_SIGNING_TRUST_LOCAL_CONFIG=1"
+  fi
+fi
+
+git rev-parse --verify --quiet 'HEAD^{commit}' >/dev/null || exit 0
+
+if (($# == 0)); then
+  if git rev-parse --verify --quiet '@{upstream}' >/dev/null; then
+    set -- '@{upstream}..HEAD'
+  else
+    set -- HEAD --not --remotes
+  fi
+fi
+
+log=$(git --no-pager log --reverse --format='%H %G? %h %s' "$@")
+
+unsigned=0
+while read -r sha flag short subject; do
+  [[ -n "$sha" ]] || continue
+  [[ "$flag" == G || "$flag" == U ]] && continue
+  unsigned=$((unsigned + 1))
+  if $list; then
+    echo "$sha"
+  else
+    echo "❌ $short $(describe "$flag"): $subject" >&2
+  fi
+done <<<"$log"
+
+if $list; then
+  exit 0
+fi
+
+if ((unsigned > 0)); then
+  echo "⚠️ $unsigned unpushed commit(s) without a valid signature; run 'git sign-unpushed'" >&2
+  exit 1
+fi
+
+$quiet || echo "✅ all unpushed commits are signed"

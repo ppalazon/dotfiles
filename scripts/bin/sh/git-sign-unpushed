@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# git sign-unpushed: sign the unpushed commits that have no valid signature.
+
+usage() {
+  cat <<'EOF'
+Usage: git sign-unpushed [-n|--dry-run] [--reset-author] [<base>]
+
+Signs every unpushed commit that has no valid signature by rebasing from the
+oldest unsigned one. Commits before it keep their hashes. Commits from it
+onward get new hashes and the committer becomes you.
+
+  <base>          Treat <base>..HEAD as the unpushed range instead of
+                  @{upstream}..HEAD
+  -n, --dry-run   List the commits that would be rewritten, change nothing
+  --reset-author  Also replace the author with your configured identity on
+                  every rewritten commit
+
+Run it on the host, where your signing key lives. It refuses to run with a
+dirty tree, a detached HEAD, a rebase or merge in progress, merge commits in
+the rewritten range, or repository config that can run programs. Hooks are
+disabled while it rewrites.
+EOF
+}
+
+die() {
+  echo "❌ $*" >&2
+  exit 1
+}
+
+dry_run=false
+reset_author=false
+base=""
+while (($#)); do
+  case "$1" in
+    -h | --help) usage; exit 0 ;;
+    -n | --dry-run) dry_run=true ;;
+    --reset-author) reset_author=true ;;
+    -*) echo "❌ unknown option: $1" >&2; exit 2 ;;
+    *)
+      [[ -z "$base" ]] || { echo "❌ only one <base> is allowed" >&2; exit 2; }
+      base=$1
+      ;;
+  esac
+  shift
+done
+
+here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+check="$here/git-check-signed"
+
+range=()
+[[ -z "$base" ]] || range=("$base..HEAD")
+
+# The checker runs first: it refuses repositories whose config can run programs.
+out=$("$check" --list -- "${range[@]}")
+if [[ -z "$out" ]]; then
+  echo "✅ all unpushed commits are already signed"
+  exit 0
+fi
+mapfile -t unsigned <<<"$out"
+
+git symbolic-ref -q HEAD >/dev/null || die "HEAD is detached; check out a branch first"
+for marker in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
+  [[ ! -e "$(git rev-parse --git-path "$marker")" ]] || die "a $marker operation is in progress; finish or abort it first"
+done
+if ! git diff --quiet || ! git diff --cached --quiet; then
+  die "tracked files have uncommitted changes; commit or stash them first"
+fi
+
+oldest=${unsigned[0]}
+if git rev-parse --verify --quiet "$oldest^" >/dev/null; then
+  rebase_args=("$oldest^")
+  replay="$oldest^..HEAD"
+else
+  rebase_args=(--root)
+  replay=HEAD
+fi
+if [[ -n "$(git rev-list --merges "$replay")" ]]; then
+  die "merge commits in the range to rewrite would be flattened; sign them manually or rebase them first"
+fi
+
+echo "ℹ️ ${#unsigned[@]} unsigned commit(s); $(git rev-list --count "$replay") commit(s) will be rewritten from the oldest unsigned one:"
+git --no-pager log --no-walk=unsorted --format='  %h %s' "${unsigned[@]}"
+if $dry_run; then
+  exit 0
+fi
+
+if [[ -t 0 && -z "${GPG_TTY:-}" ]]; then
+  GPG_TTY=$(tty)
+  export GPG_TTY
+fi
+
+amend='git commit --amend --no-edit -S'
+if $reset_author; then
+  amend+=' --reset-author'
+fi
+
+# Neutralise hooks for the rebase and every amend it runs.
+n=${GIT_CONFIG_COUNT:-0}
+export GIT_CONFIG_COUNT=$((n + 1))
+export "GIT_CONFIG_KEY_$n=core.hooksPath" "GIT_CONFIG_VALUE_$n=/dev/null"
+
+previous=$(git rev-parse HEAD)
+if ! git rebase --quiet --no-update-refs --exec "$amend" "${rebase_args[@]}"; then
+  git rebase --abort >/dev/null 2>&1 || true
+  die "signing failed; the branch is unchanged ($previous)"
+fi
+
+if ! "$check" --quiet -- "${range[@]}"; then
+  die "commits are still unsigned after rewriting; previous tip was $previous"
+fi
+
+echo "✅ signed; previous tip $previous (undo: git reset --hard $previous)"
