@@ -1,0 +1,12 @@
+[Unit]
+Description=OMP workspace host credential broker
+
+[Service]
+Type=simple
+WorkingDirectory=/
+UMask=0077
+UnsetEnvironment=OMP_PROFILE PI_PROFILE PI_CONFIG_FILES PI_CODING_AGENT_DIR PI_CONFIG_DIR OMP_AUTH_BROKER_TOKEN OMP_AUTH_BROKER_URL
+ExecStart=/usr/bin/omp --profile default auth-broker serve --bind=127.0.0.1:18765
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=130

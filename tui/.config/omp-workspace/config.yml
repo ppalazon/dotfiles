@@ -1,0 +1,54 @@
+autoResume: false
+autolearn:
+  enabled: false
+  autoContinue: false
+browser:
+  enabled: false
+  relay: false
+computer:
+  enabled: false
+disabledProviders: [claude, codex, opencode, agents, claude-plugins, agent-plugins, omp-plugins, skillshare, mcp-json, ssh-json, ssh-config]
+enabledModels: [anthropic/claude-sonnet-5-5, openai-codex/gpt-6.1-sol]
+lsp:
+  shared: false
+marketplace:
+  autoUpdate: "off"
+memory:
+  backend: "off"
+mcp:
+  enableProjectConfig: false
+modelRoles:
+  default: anthropic/claude-sonnet-5-5:high
+  smol: anthropic/claude-sonnet-5-5:high
+  slow: anthropic/claude-sonnet-5-5:high
+  vision: anthropic/claude-sonnet-5-5:high
+  plan: anthropic/claude-sonnet-5-5:high
+  commit: anthropic/claude-sonnet-5-5:high
+  tiny: anthropic/claude-sonnet-5-5:high
+  memory: anthropic/claude-sonnet-5-5:high
+  task: anthropic/claude-sonnet-5-5:high
+  advisor: anthropic/claude-sonnet-5-5:high
+  widget: anthropic/claude-sonnet-5-5:high
+  judge: anthropic/claude-sonnet-5-5:high
+plan:
+  enabled: true
+  defaultOnStartup: false
+retry:
+  fallbackChains:
+    default: []
+skills:
+  enableSkillCommands: true
+  enablePiUser: true
+  enablePiProject: false
+  enableAgentsUser: false
+  enableAgentsProject: false
+  enableClaudeProject: false
+  includeSkills: [code-review, codebase-design, diagnosing-bugs, diagramming-processes, documenting-contracts, documenting-legacy-codebases, domain-modeling, frontend-design, grill-me, grill-with-docs, grilling, implement, implement-spec, oss-publish, recording-decisions, reviewing-technical-prose, setup-matt-pocock-skills, ste80-humanizer, tdd, technical-writing, to-spec, to-tickets, writing-changelogs, writing-design-docs, writing-issues, writing-postmortems, writing-runbooks]
+startup:
+  setupWizard: false
+telemetry:
+  otlpExportEnabled: false
+tools:
+  approvalMode: yolo
+update:
+  auto: false

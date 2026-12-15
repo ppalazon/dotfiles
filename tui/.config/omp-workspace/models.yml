@@ -1,0 +1,9 @@
+providers:
+  anthropic:
+    baseUrl: http://127.0.0.1:14000
+    apiKey: OMP_WORKSPACE_GATEWAY_TOKEN
+    transport: pi-native
+  openai-codex:
+    baseUrl: http://127.0.0.1:14000
+    apiKey: OMP_WORKSPACE_GATEWAY_TOKEN
+    transport: pi-native

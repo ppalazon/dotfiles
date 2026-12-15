@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""Run OMP in a project-only Bubblewrap filesystem with a host model gateway."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+MODEL_IDS = ("anthropic/claude-sonnet-5-5", "openai-codex/gpt-6.1-sol")
+GATEWAY = "http://127.0.0.1:14000"
+DEPENDENCIES = ("omp", "bwrap", "curl", "systemctl", "python3")
+
+
+class WorkspaceError(Exception):
+    """An actionable launcher failure, without credential payloads."""
+
+
+def secure_dir(path):
+    """Create a private directory chain, rejecting symlinked components."""
+    missing = []
+    current = path
+    while True:
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
+            missing.append(current)
+        else:
+            if not stat.S_ISDIR(info.st_mode):
+                raise WorkspaceError(f"Unsafe directory component: {current}; remove the conflict manually.")
+        if current == current.parent:
+            break
+        current = current.parent
+    for directory in reversed(missing):
+        directory.mkdir(mode=0o700)
+    if path.stat().st_uid != os.getuid():
+        raise WorkspaceError(f"State directory has another owner: {path}")
+    path.chmod(0o700)
+
+
+def regular_file(path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+        raise WorkspaceError(f"Unsafe or conflicting file: {path}; inspect it manually.")
+    return info
+
+
+def atomic_write(path, data):
+    if path.exists() or path.is_symlink():
+        regular_file(path)
+    fd, temporary = tempfile.mkstemp(prefix=".workspace-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def token_file(home, required=True):
+    directory = home / ".local/state/omp-workspace-gateway"
+    # Inspect the chain even when the token is optional.
+    secure_dir(directory)
+    path = directory / "client.token"
+    try:
+        info = regular_file(path)
+    except FileNotFoundError:
+        if required:
+            raise WorkspaceError("Missing setup; run omp-workspace setup on the host first.") from None
+        return None
+    if stat.S_IMODE(info.st_mode) != 0o600:
+        raise WorkspaceError(f"Unsafe token permissions; run chmod 600 {path}")
+    token = path.read_text()
+    if re.fullmatch(r"[0-9a-f]{64}\n?", token) is None:
+        raise WorkspaceError("Malformed workspace token; inspect client.token manually, without printing it.")
+    return token.rstrip("\n")
+
+
+def prerequisites():
+    for name in DEPENDENCIES:
+        if not os.access(f"/usr/bin/{name}", os.X_OK):
+            raise WorkspaceError(f"Missing /usr/bin/{name}; install the prerequisite on the host.")
+
+
+def systemctl(*arguments, capture=False):
+    result = subprocess.run(["/usr/bin/systemctl", "--user", *arguments],
+                            capture_output=capture, text=True, check=False)
+    if result.returncode:
+        raise WorkspaceError("User service operation failed; inspect systemctl --user status "
+                             "omp-workspace-broker omp-workspace-gateway and journalctl --user -u omp-workspace-gateway.")
+    return result
+
+
+def start_gateway(token):
+    for port, unit in ((18765, "omp-workspace-broker.service"), (14000, "omp-workspace-gateway.service")):
+        active = subprocess.run(["/usr/bin/systemctl", "--user", "is-active", "--quiet", unit], check=False)
+        if active.returncode:
+            with socket.socket() as connection:
+                connection.settimeout(0.25)
+                if connection.connect_ex(("127.0.0.1", port)) == 0:
+                    raise WorkspaceError(f"Port {port} is occupied by another listener; resolve the conflict without killing it automatically.")
+    systemctl("start", "omp-workspace-gateway.service")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    deadline = time.monotonic() + 10
+    missing_models = None
+    while time.monotonic() < deadline:
+        try:
+            with opener.open(GATEWAY + "/healthz", timeout=1) as response:
+                response.read()
+            request = urllib.request.Request(GATEWAY + "/v1/models", headers={"Authorization": "Bearer " + token})
+            with opener.open(request, timeout=1) as response:
+                catalog = json.load(response)
+            missing_models = set(MODEL_IDS) - {row.get("id") for row in catalog.get("data", [])}
+            if not missing_models:
+                return
+        except (OSError, ValueError, urllib.error.URLError):
+            pass
+        time.sleep(0.2)
+    if missing_models:
+        logins = "; ".join(f"/usr/bin/omp login {provider}" for provider in
+                           sorted({model.split("/", 1)[0] for model in missing_models}))
+        raise WorkspaceError(f"Gateway does not advertise {', '.join(sorted(missing_models))}; "
+                             f"run {logins} outside the sandbox, then repeat setup.")
+    raise WorkspaceError("Gateway unavailable or client rejected; inspect the owned user service logs, then repeat omp-workspace setup.")
+
+
+def setup(home):
+    prerequisites()
+    directory = home / ".local/state/omp-workspace-gateway"
+    secure_dir(directory)
+    token = token_file(home, required=False)
+    if token is None:
+        path = directory / "client.token"
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w") as stream:
+            token = secrets.token_hex(32)
+            stream.write(token + "\n")
+    clients = directory / "clients.json"
+    if clients.exists() or clients.is_symlink():
+        regular_file(clients)
+        try:
+            previous = json.loads(clients.read_text())
+        except ValueError:
+            raise WorkspaceError("Conflicting clients.json; inspect it manually.") from None
+        if (not isinstance(previous, dict) or set(previous) != {"workspace"}
+                or not isinstance(previous["workspace"], dict)
+                or set(previous["workspace"]) != {"tokenSha256", "models"}
+                or previous["workspace"]["tokenSha256"] != hashlib.sha256(token.encode()).hexdigest()):
+            raise WorkspaceError("Conflicting clients.json; setup will not overwrite unrelated grants.")
+    grant = {"workspace": {"tokenSha256": hashlib.sha256(token.encode()).hexdigest(), "models": list(MODEL_IDS)}}
+    atomic_write(clients, json.dumps(grant) + "\n")
+    systemctl("daemon-reload")
+    start_gateway(token)
+    print(f"✅ Workspace gateway ready for {', '.join(MODEL_IDS)}; token retained on repeated setup.")
+
+
+def contained(path, root):
+    return path == root or root in path.parents
+
+
+def workspace_path(home):
+    project = Path.cwd().resolve()
+    repo = Path(__file__).resolve().parents[3]
+    private = repo / "_private"
+    forbidden = [Path(p) for p in ("/etc", "/usr", "/proc", "/sys", "/dev", "/run", "/boot", "/root")]
+    forbidden += [home / p for p in (".omp", ".ssh", ".gnupg", ".aws", ".config/omp-workspace",
+                                    ".local/state/omp-workspaces", ".local/state/omp-workspace-gateway")]
+    if (project in [Path(p) for p in ("/", "/tmp", "/var", "/opt", "/mnt", "/media")]
+            or contained(home, project) or any(contained(project, p) for p in forbidden)
+            or contained(project, private)):
+        raise WorkspaceError("Unsafe workspace selection; cd into one self-contained project, outside home/state/sensitive roots.")
+    if os.access("/usr/bin/git", os.X_OK):
+        result = subprocess.run(
+            ["/usr/bin/git", "-C", str(project), "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
+            capture_output=True, text=True, check=False,
+            env={"PATH": "/usr/bin:/bin", "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"})
+        if result.returncode == 0:
+            metadata = result.stdout.splitlines()
+            if len(metadata) != 2 or any(not contained(Path(p).resolve(), project) for p in metadata):
+                raise WorkspaceError("External Git metadata is unsupported; use a self-contained clone, not a linked worktree or nested selection.")
+        elif "not a git repository" not in result.stderr:
+            raise WorkspaceError("Cannot validate Git metadata; repair the repository or use a self-contained clone.")
+    return project, private
+
+
+def configuration(home):
+    try:
+        config = (home / ".config/omp-workspace/config.yml").resolve(strict=True)
+    except FileNotFoundError:
+        raise WorkspaceError("Missing workspace configuration; run the repository's scripts/bin/sh/dotfiles-stow.") from None
+    root = config.parent
+    for name in ("config.yml", "models.yml", "RULES.md", "agents", "commands", "skills"):
+        path = root / name
+        if path.is_symlink() or not path.exists():
+            raise WorkspaceError(f"Missing or symlinked workspace configuration: {name}; restore the curated configuration.")
+        if name in ("agents", "commands", "skills") and not path.is_dir():
+            raise WorkspaceError(f"Workspace configuration {name} must be a directory.")
+    return root
+
+
+def initialize_workspace(home, project):
+    directory = home / ".local/state/omp-workspaces"
+    secure_dir(directory)
+    directory /= hashlib.sha256(os.fsencode(project)).hexdigest()
+    secure_dir(directory)
+    state_home = directory / "home"
+    for path in (state_home, state_home / ".omp", state_home / ".omp/agent"):
+        secure_dir(path)
+    agent = state_home / ".omp/agent"
+    config = agent / "config.yml"
+    if not config.exists() and not config.is_symlink():
+        atomic_write(config, "{}\n")
+    else:
+        regular_file(config)
+    for name in ("models.yml", "RULES.md", "agents", "commands", "skills"):
+        target = agent / name
+        if target.is_symlink():
+            raise WorkspaceError(f"Unsafe workspace mount target: {target}; remove the symlink manually.")
+        if target.exists():
+            if name in ("agents", "commands", "skills"):
+                secure_dir(target)
+                if any(target.iterdir()):
+                    raise WorkspaceError(f"Conflicting workspace mount target: {target}; inspect it manually.")
+            else:
+                regular_file(target)
+                if target.read_bytes():
+                    raise WorkspaceError(f"Conflicting workspace mount target: {target}; inspect it manually.")
+    identities = {
+        "passwd": f"omp:x:{os.getuid()}:{os.getgid()}:OMP workspace:/home/omp:/usr/bin/bash\n",
+        "group": f"omp:x:{os.getgid()}:\n",
+    }
+    for name, content in identities.items():
+        path = directory / name
+        if path.exists() or path.is_symlink():
+            regular_file(path)
+            if path.read_text() != content:
+                raise WorkspaceError(f"Conflicting generated identity: {path}; inspect it manually.")
+        else:
+            atomic_write(path, content)
+    return directory, state_home
+
+
+def sandbox(home, project, private, root, command, token):
+    directory, state_home = initialize_workspace(home, project)
+    args = ["/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--share-net", "--die-with-parent",
+            "--new-session", "--cap-drop", "ALL", "--disable-userns", "--assert-userns-disabled",
+            "--ro-bind", "/usr", "/usr"]
+    for name in ("bin", "sbin", "lib", "lib64"):
+        source = Path("/") / name
+        if not source.is_symlink() or not contained(source.resolve(), Path("/usr")):
+            raise WorkspaceError(f"Unsupported /{name} layout; expected a symlink into /usr.")
+        args += ["--symlink", os.readlink(source), str(source)]
+    args += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run",
+             "--dir", "/etc", "--ro-bind", str(directory / "passwd"), "/etc/passwd",
+             "--ro-bind", str(directory / "group"), "/etc/group"]
+    try:
+        resolver = Path("/etc/resolv.conf").resolve(strict=True)
+        certificate = None
+        for candidate in (Path("/etc/ssl/cert.pem"), Path("/etc/ssl/certs/ca-certificates.crt")):
+            if candidate.is_file():
+                certificate = candidate.resolve(strict=True)
+                break
+        if certificate is None:
+            raise FileNotFoundError
+    except FileNotFoundError:
+        raise WorkspaceError("Missing resolver or TLS bundle; repair the host runtime files.") from None
+    args += ["--ro-bind", str(resolver), "/etc/resolv.conf",
+             "--dir", "/etc/ssl", "--dir", "/etc/ssl/certs",
+             "--ro-bind", str(certificate), "/etc/ssl/cert.pem",
+             "--ro-bind", str(certificate), "/etc/ssl/certs/ca-certificates.crt"]
+    for parent in reversed(project.parents):
+        if parent != Path("/"):
+            args += ["--dir", str(parent)]
+    args += ["--bind", str(project), str(project), "--chdir", str(project)]
+    if contained(private, project) and private.is_dir():
+        args += ["--tmpfs", str(private), "--remount-ro", str(private)]
+    args += ["--dir", "/home", "--bind", str(state_home), "/home/omp",
+             "--dir", "/opt", "--ro-bind", str(root), "/opt/omp-workspace"]
+    for name in ("models.yml", "RULES.md", "agents", "commands", "skills"):
+        args += ["--ro-bind", str(root / name), "/home/omp/.omp/agent/" + name]
+    environment = {
+        "HOME": "/home/omp", "PATH": "/usr/bin:/bin", "SHELL": "/usr/bin/bash",
+        "TMPDIR": "/tmp", "TERM": os.environ.get("TERM", "xterm-256color"), "LANG": "C.UTF-8",
+        "OMP_PROFILE": "default", "PI_NATIVES_DIR": "/home/omp/.omp/natives",
+        "OTEL_SDK_DISABLED": "true", "DO_NOT_TRACK": "1", "PI_NO_DESKTOP_NOTIFY": "1",
+        "PI_SSH_MULTIPLEXING": "0", "PI_BROWSER_RELAY": "0",
+    }
+    for name in ("COLORTERM", "TZ"):
+        if name in os.environ:
+            environment[name] = os.environ[name]
+    if token is not None:
+        environment["OMP_WORKSPACE_GATEWAY_TOKEN"] = token
+    # List first: the directory iterator's own fd is already closed before this loop.
+    for name in os.listdir("/proc/self/fd"):
+        descriptor = int(name)
+        if descriptor > 2:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+    os.execve(args[0], args + ["--", *command], environment)
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__, usage="%(prog)s setup | [OMP_ARGUMENTS...] | shell [COMMAND [ARGUMENTS...]]")
+    parser.add_argument("arguments", nargs=argparse.REMAINDER, help="OMP arguments unchanged, or setup, or shell and its command")
+    arguments = sys.argv[1:]
+    if arguments and arguments[0] in ("--help", "-h"):
+        parser.parse_args(["--help"])
+    try:
+        home = Path.home()
+        if arguments == ["setup"]:
+            configuration(home)
+            setup(home)
+            return 0
+        if arguments and arguments[0] == "setup":
+            parser.error("setup takes no arguments")
+        prerequisites()
+        project, private = workspace_path(home)
+        root = configuration(home)
+        shell = bool(arguments and arguments[0] == "shell")
+        token = token_file(home, required=not shell)
+        if shell:
+            command = arguments[1:] or ["/usr/bin/bash", "--noprofile", "--norc"]
+        else:
+            start_gateway(token)
+            tools = "read,edit,write,bash,grep,glob,eval,task,wait,todo,web_search,lsp,ast_edit,debug"
+            # OMP rejects an explicit ask tool when no interactive form UI exists.
+            if sys.stdin.isatty() and not any(
+                    argument in ("-p", "--print", "--mode") or argument.startswith("--mode=")
+                    for argument in arguments):
+                tools += ",ask"
+            command = ["/usr/bin/omp", "--profile", "default", "--config", "/opt/omp-workspace/config.yml",
+                       "--approval-mode", "yolo", "--no-extensions", "--no-judge", "--no-spotlight",
+                       "--tools", tools,
+                       *arguments]
+        print("🏠 Starting isolated workspace; namespace failure is fatal. Use project/system dependencies, not wider home mounts.", file=sys.stderr)
+        sandbox(home, project, private, root, command, token)
+    except (WorkspaceError, OSError) as error:
+        print(f"❌ {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

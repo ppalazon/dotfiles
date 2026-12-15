@@ -1,0 +1,15 @@
+[Unit]
+Description=OMP workspace scoped model gateway
+Requires=omp-workspace-broker.service
+After=omp-workspace-broker.service
+
+[Service]
+Type=simple
+WorkingDirectory=/
+UMask=0077
+UnsetEnvironment=OMP_PROFILE PI_PROFILE PI_CONFIG_FILES PI_CODING_AGENT_DIR PI_CONFIG_DIR OMP_AUTH_BROKER_TOKEN OMP_AUTH_BROKER_URL
+ExecStartPre=/usr/bin/curl --fail --silent --show-error --retry-connrefused --retry 5 --retry-delay 1 --max-time 1 http://127.0.0.1:18765/v1/healthz
+ExecStart=/usr/bin/env OMP_AUTH_BROKER_URL=http://127.0.0.1:18765 /usr/bin/omp --profile default auth-gateway serve --bind=127.0.0.1:14000 --clients=%h/.local/state/omp-workspace-gateway/clients.json
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=130
