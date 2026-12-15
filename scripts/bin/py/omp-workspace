@@ -2,12 +2,15 @@
 """Run OMP in a project-only Bubblewrap filesystem with a host model gateway."""
 
 import argparse
+import collections
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import select
+import signal
 import socket
 import stat
 import subprocess
@@ -20,6 +23,11 @@ import urllib.request
 MODEL_IDS = ("anthropic/claude-sonnet-5-5", "openai-codex/gpt-6.1-sol")
 GATEWAY = "http://127.0.0.1:14000"
 DEPENDENCIES = ("omp", "bwrap", "curl", "systemctl", "python3")
+HERDR_SOURCE = "omp-workspace"
+HERDR_STATES = ("idle", "working", "blocked")
+HERDR_EXTENSION = "/opt/omp-workspace/extensions/herdr-state.ts"
+REPORT_FD = 3
+Reporter = collections.namedtuple("Reporter", "binary pane")
 
 
 class WorkspaceError(Exception):
@@ -201,11 +209,11 @@ def configuration(home):
     except FileNotFoundError:
         raise WorkspaceError("Missing workspace configuration; run the repository's scripts/bin/sh/dotfiles-stow.") from None
     root = config.parent
-    for name in ("config.yml", "models.yml", "RULES.md", "agents", "commands", "skills"):
+    for name in ("config.yml", "models.yml", "RULES.md", "agents", "commands", "skills", "extensions"):
         path = root / name
         if path.is_symlink() or not path.exists():
             raise WorkspaceError(f"Missing or symlinked workspace configuration: {name}; restore the curated configuration.")
-        if name in ("agents", "commands", "skills") and not path.is_dir():
+        if name in ("agents", "commands", "skills", "extensions") and not path.is_dir():
             raise WorkspaceError(f"Workspace configuration {name} must be a directory.")
     return root
 
@@ -252,7 +260,131 @@ def initialize_workspace(home, project):
     return directory, state_home
 
 
-def sandbox(home, project, private, root, command, token):
+def herdr_reporter():
+    """Return the host-side Herdr reporter when running inside a Herdr pane, else None."""
+    if os.environ.get("HERDR_ENV") != "1":
+        return None
+    pane = os.environ.get("HERDR_PANE_ID", "")
+    binary = os.environ.get("HERDR_BIN_PATH", "")
+    if (re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:_-]{0,63}", pane) is None
+            or not os.path.isabs(binary) or not os.path.isfile(binary) or not os.access(binary, os.X_OK)):
+        return None
+    return Reporter(binary, pane)
+
+
+def clean_report(line):
+    """Validate one sandbox-written report line; return (state, message) or None."""
+    if len(line) > 1024:
+        return None
+    try:
+        report = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(report, dict) or report.get("state") not in HERDR_STATES:
+        return None
+    message = report.get("message")
+    if message is None:
+        return report["state"], None
+    if not isinstance(message, str):
+        return None
+    message = "".join(char if char.isprintable() else " " for char in message).strip()[:120]
+    return report["state"], message or None
+
+
+def herdr_pane(reporter, command, seq, *options):
+    """Run one best-effort `herdr pane` report; Herdr failures never reach the workspace."""
+    argv = [reporter.binary, "pane", command, reporter.pane, "--source", HERDR_SOURCE,
+            "--agent", HERDR_SOURCE, "--seq", str(seq), *options]
+    try:
+        subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=2, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def supervise(child, source, reporter):
+    """Relay validated sandbox reports to Herdr until the child exits; return its exit code."""
+    def forward(number, _frame):
+        try:
+            os.kill(child, number)
+        except ProcessLookupError:
+            pass
+
+    previous = {number: signal.signal(number, signal.SIG_IGN)
+                for number in (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP)}
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        previous[number] = signal.signal(number, forward)
+    seq = time.time_ns()
+    buffer = b""
+    try:
+        while True:
+            pid, status = os.waitpid(child, os.WNOHANG)
+            if pid:
+                break
+            if source is None:
+                _, status = os.waitpid(child, 0)
+                break
+            if not select.select([source], [], [], 0.25)[0]:
+                continue
+            chunk = os.read(source, 4096)
+            if not chunk:
+                os.close(source)
+                source = None
+                continue
+            *lines, buffer = (buffer + chunk).split(b"\n")
+            if len(buffer) > 1024:
+                buffer = b""
+            latest = None
+            for line in lines:
+                latest = clean_report(line) or latest
+            if latest is not None:
+                seq = max(seq + 1, time.time_ns())
+                state, message = latest
+                herdr_pane(reporter, "report-agent", seq, f"--state={state}",
+                           *([f"--message={message}"] if message else []))
+        herdr_pane(reporter, "release-agent", max(seq + 1, time.time_ns()))
+    finally:
+        if source is not None:
+            os.close(source)
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+    return os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status)
+
+
+def exec_sandbox(argv, environment, keep=None):
+    # List first: the directory iterator's own fd is already closed before this loop.
+    for name in os.listdir("/proc/self/fd"):
+        descriptor = int(name)
+        if descriptor > 2 and descriptor != keep:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+    os.execve(argv[0], argv, environment)
+
+
+def run_sandboxed(argv, environment, reporter):
+    """Replace this process with the sandbox, or supervise it when reporting to Herdr."""
+    if reporter is None:
+        exec_sandbox(argv, environment)
+    reader, writer = os.pipe()
+    child = os.fork()
+    if child:
+        os.close(writer)
+        return supervise(child, reader, reporter)
+    try:
+        os.close(reader)
+        os.dup2(writer, REPORT_FD)
+        os.set_inheritable(REPORT_FD, True)
+        if writer != REPORT_FD:
+            os.close(writer)
+        exec_sandbox(argv, environment, keep=REPORT_FD)
+    except OSError as error:
+        print(f"❌ {error}", file=sys.stderr)
+        os._exit(1)
+
+
+def sandbox(home, project, private, root, command, token, reporter=None):
     directory, state_home = initialize_workspace(home, project)
     args = ["/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--share-net", "--die-with-parent",
             "--new-session", "--cap-drop", "ALL", "--disable-userns", "--assert-userns-disabled",
@@ -302,15 +434,9 @@ def sandbox(home, project, private, root, command, token):
             environment[name] = os.environ[name]
     if token is not None:
         environment["OMP_WORKSPACE_GATEWAY_TOKEN"] = token
-    # List first: the directory iterator's own fd is already closed before this loop.
-    for name in os.listdir("/proc/self/fd"):
-        descriptor = int(name)
-        if descriptor > 2:
-            try:
-                os.close(descriptor)
-            except OSError:
-                pass
-    os.execve(args[0], args + ["--", *command], environment)
+    if reporter is not None:
+        environment["OMP_WORKSPACE_HERDR_FD"] = str(REPORT_FD)
+    return run_sandboxed(args + ["--", *command], environment, reporter)
 
 
 def main():
@@ -333,6 +459,7 @@ def main():
         root = configuration(home)
         shell = bool(arguments and arguments[0] == "shell")
         token = token_file(home, required=not shell)
+        reporter = None
         if shell:
             command = arguments[1:] or ["/usr/bin/bash", "--noprofile", "--norc"]
         else:
@@ -343,16 +470,18 @@ def main():
                     argument in ("-p", "--print", "--mode") or argument.startswith("--mode=")
                     for argument in arguments):
                 tools += ",ask"
+            reporter = herdr_reporter()
             command = ["/usr/bin/omp", "--profile", "default", "--config", "/opt/omp-workspace/config.yml",
-                       "--approval-mode", "yolo", "--no-extensions", "--no-judge", "--no-spotlight",
+                       "--approval-mode", "yolo", "--no-extensions",
+                       *(["-e", HERDR_EXTENSION] if reporter else []),
+                       "--no-judge", "--no-spotlight",
                        "--tools", tools,
                        *arguments]
         print("🏠 Starting isolated workspace; namespace failure is fatal. Use project/system dependencies, not wider home mounts.", file=sys.stderr)
-        sandbox(home, project, private, root, command, token)
+        return sandbox(home, project, private, root, command, token, reporter)
     except (WorkspaceError, OSError) as error:
         print(f"❌ {error}", file=sys.stderr)
         return 1
-    return 0
 
 
 if __name__ == "__main__":
