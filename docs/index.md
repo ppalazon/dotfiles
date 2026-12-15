@@ -39,6 +39,7 @@ cd ~/dotfiles
 ## Workflows
 
 - [Manage GPG keys for Git, pass, and SSH](gpg-keys.md): create identities, protect recovery files, configure SSH, publish public keys, and assess quantum threats.
+- [Work on one project with OMP](omp-workspace.md): isolate the assistant, keep provider credentials on the host, and use persistent task and verification commands.
 
 ## Disclaimer
 

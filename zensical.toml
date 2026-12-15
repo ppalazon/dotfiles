@@ -13,6 +13,7 @@ nav = [
     { "Export PDF from Obsidian" = "obsidian-pdf.md" },
     { "Monitor layouts" = "monitor.md" },
     { "GPG keys" = "gpg-keys.md" },
+    { "OMP workspace" = "omp-workspace.md" },
   ] },
 ]
 
