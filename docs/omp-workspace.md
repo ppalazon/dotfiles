@@ -84,7 +84,15 @@ The launcher runs `omp` with `--config /opt/omp-workspace/config.yml`, `--approv
 These files come from the repository, so every workspace loads the same set.
 
 - [`~/.config/omp-workspace/RULES.md`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/RULES.md) holds instructions on skills, security, Git, development, testing, and documents. The model reads them as instructions. The sandbox enforces few of them. It does not stop a commit without approval, for example.
-- [`~/.config/omp-workspace/skills/`](https://github.com/ppalazon/dotfiles/tree/HEAD/tui/.config/omp-workspace/skills) holds the skills that `skills.includeSkills` lists.
+- [`~/.config/omp-workspace/skills/`](https://github.com/ppalazon/dotfiles/tree/HEAD/tui/.config/omp-workspace/skills) holds the skills that `skills.includeSkills` lists. The set includes these skills for prototyping, research, retrospectives, and planning:
+  - `prototype` builds a throwaway prototype to answer a design question.
+  - `research` investigates a question against primary sources and writes the findings to a Markdown file in the repository.
+  - `writing-for-agents` guides the writing of skills, `AGENTS.md`, and `CLAUDE.md`.
+  - `retro` runs a retrospective on a coding session. You invoke it with `/skill:retro`.
+  - `wayfinder` plans work too large for one session as a map of decision tickets on the issue tracker. You invoke it with `/skill:wayfinder`.
+  - `triage` moves issues and external pull requests through triage states and writes agent-ready briefs. You invoke it with `/skill:triage`.
+
+  `retro`, `wayfinder`, and `triage` set `disable-model-invocation`, so the model never starts them on its own. `wayfinder` and `triage` work through the issue tracker. The sandbox holds no GitHub credential, so they can only reach a local-markdown tracker from inside it.
 - [`~/.config/omp-workspace/commands/`](https://github.com/ppalazon/dotfiles/tree/HEAD/tui/.config/omp-workspace/commands) adds `/work`, `/verify`, `/ground-docs`, `/prose-review`, and `/context-doc`.
 - [`~/.config/omp-workspace/agents/`](https://github.com/ppalazon/dotfiles/tree/HEAD/tui/.config/omp-workspace/agents) adds the `doc-grounder` and `prose-reviewer` subagents.
 
