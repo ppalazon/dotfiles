@@ -213,9 +213,15 @@ The launcher accepts the worktree only when all of these hold:
 - The Git directory is `<common>/worktrees/<name>`, and its `gitdir` file names this worktree's `.git`. A project cannot forge this, so a hostile `.git` file cannot select another repository for the mount.
 - The common directory is not in a refused location from the list above.
 
-The main working tree stays unmounted. The sandbox can write refs, objects, and the metadata of every worktree in the common directory, but `hooks` and `config` there are read-only overlays. A Git command that rewrites `config` inside the sandbox, such as `git branch --set-upstream-to`, fails; run it on the host. The launcher refuses the mount when `hooks` or `config` is a symlink.
+The main working tree stays unmounted. The sandbox can write refs, objects, and the metadata of every worktree in the common directory.
 
-The directory of a self-contained project has no such overlay: its own `.git/hooks` and `.git/config` stay writable, and a hook written there runs on the host when you use Git outside the sandbox. Review them after a session on an untrusted project.
+### Git hooks and config are read-only
+
+In every Git project, the launcher mounts `hooks` and `config` of the Git common directory read-only, on top of the writable project or common directory. A hook written in the sandbox would run on the host when you use Git outside it, so the sandbox cannot write one.
+
+- A Git command that rewrites `config` inside the sandbox, such as `git branch --set-upstream-to` or `git remote add`, fails. Run it on the host.
+- The launcher refuses to start when `hooks` or `config` is a symlink.
+- A repository created inside the sandbox after launch, for example by `git init`, has no overlay until the next launch.
 
 ## Configure the workspace
 

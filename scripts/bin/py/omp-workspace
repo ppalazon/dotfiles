@@ -207,7 +207,7 @@ def linked_worktree_common(project, git_dir, common, home, private):
 
 
 def workspace_path(home):
-    """Return (project, private, Git common directory to mount or None)."""
+    """Return (project, private, Git common directory or None when the project is not a repository)."""
     project = Path.cwd().resolve()
     repo = Path(__file__).resolve().parents[3]
     private = repo / "_private"
@@ -223,9 +223,9 @@ def workspace_path(home):
             metadata = result.stdout.splitlines()
             if len(metadata) != 2:
                 raise WorkspaceError("Cannot validate Git metadata; repair the repository or use a self-contained clone.")
-            git_dir, git_common = (Path(p).resolve() for p in metadata)
-            if not (contained(git_dir, project) and contained(git_common, project)):
-                common = linked_worktree_common(project, git_dir, git_common, home, private)
+            git_dir, common = (Path(p).resolve() for p in metadata)
+            if not (contained(git_dir, project) and contained(common, project)):
+                common = linked_worktree_common(project, git_dir, common, home, private)
         elif "not a git repository" not in result.stderr:
             raise WorkspaceError("Cannot validate Git metadata; repair the repository or use a self-contained clone.")
     return project, private, common
@@ -542,9 +542,11 @@ def sandbox(home, project, private, common, root, command, token, reporter=None,
             args += ["--dir", str(parent)]
     args += ["--bind", str(project), str(project), "--chdir", str(project)]
     if common is not None:
-        # A linked worktree keeps its objects, refs and index in the main repository's Git directory, writable.
-        args += ["--bind", str(common), str(common)]
+        if not contained(common, project):
+            # A linked worktree keeps its objects, refs and index in the main repository's Git directory, writable.
+            args += ["--bind", str(common), str(common)]
         # Hooks and config run or steer Git on the host, so the sandbox may read them but not change them.
+        # A repository created inside the sandbox after launch gets no overlay.
         for name in ("hooks", "config"):
             path = common / name
             if path.is_symlink():

@@ -178,7 +178,20 @@ assert os.environ['PATH'] == '/usr/bin:/bin'
         git_project.mkdir()
         state(git_project)
         subprocess.run(['/usr/bin/git', 'init', '--quiet', str(git_project)], check=True)
-        run(git_project, '/usr/bin/true')
+        run(git_project, '/usr/bin/python3', '-c', '''
+import subprocess
+from pathlib import Path
+for name in ('hooks/probe', 'config'):
+    try:
+        with open(Path('.git') / name, 'a') as stream:
+            stream.write('invalid')
+    except OSError:
+        pass
+    else:
+        raise AssertionError('own ' + name + ' writable')
+subprocess.run(['/usr/bin/git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                'commit', '--quiet', '--allow-empty', '-m', 'own commit'], check=True)
+''')
         subprocess.run(['/usr/bin/git', '-C', str(git_project), '-c', 'user.name=Test',
                         '-c', 'user.email=test@example.invalid', 'commit', '--quiet', '--allow-empty', '-m', 'fixture'], check=True)
         worktree = base / 'linked-worktree'
