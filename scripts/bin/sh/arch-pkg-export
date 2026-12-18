@@ -1,10 +1,30 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -euo pipefail
 
 PKG_EXPORT_DIR="$HOME/.pacman"
 mkdir -p "$PKG_EXPORT_DIR"
 
-echo "Exporting list of explicitly installed packages to $PKG_EXPORT_DIR/pkglist.txt"
-mkdir -p "$PKG_EXPORT_DIR"
-pacman -Qqetn > "$PKG_EXPORT_DIR/pkglist_repo.txt"
-echo "Exporting list of AUR packages to $PKG_EXPORT_DIR/pkglist_aur.txt"
-pacman -Qqem > "$PKG_EXPORT_DIR/pkglist_aur.txt"
+# Fail early if pacman cannot read its database. The filtered queries below
+# also exit 1 when nothing matches, so this check tells the two cases apart.
+pacman -Qq > /dev/null
+
+TMP_FILES=()
+trap 'rm -f "${TMP_FILES[@]}"' EXIT
+
+# export_list <target> <pacman query flags...>
+# Writes through a temporary file so a failed export keeps the previous list.
+export_list() {
+  local target="$1"
+  shift
+  local tmp
+  tmp="$(mktemp "$target.XXXXXX")"
+  TMP_FILES+=("$tmp")
+  pacman "$@" > "$tmp" || [[ ! -s "$tmp" ]]
+  mv "$tmp" "$target"
+}
+
+echo "📦 Exporting explicitly installed repo packages to $PKG_EXPORT_DIR/pkglist_repo.txt"
+export_list "$PKG_EXPORT_DIR/pkglist_repo.txt" -Qqetn
+echo "📦 Exporting explicitly installed AUR packages to $PKG_EXPORT_DIR/pkglist_aur.txt"
+export_list "$PKG_EXPORT_DIR/pkglist_aur.txt" -Qqem
+echo "✅ Package lists exported."

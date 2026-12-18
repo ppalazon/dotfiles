@@ -9,30 +9,41 @@ fi
 INSTALLER="$1"
 PKGLIST="$2"
 
+case "$INSTALLER" in
+  pacman|yay|paru) ;;
+  *)
+    echo "❌ Unsupported installer: $INSTALLER (use pacman, yay or paru)"
+    exit 1
+    ;;
+esac
+
 if [[ ! -f "$PKGLIST" ]]; then
-  echo "Package list not found: $PKGLIST"
+  echo "❌ Package list not found: $PKGLIST"
   exit 1
 fi
 
 if ! command -v "$INSTALLER" >/dev/null 2>&1; then
-  echo "Installer not found: $INSTALLER"
+  echo "❌ Installer not found: $INSTALLER"
   exit 1
 fi
 
 # Get currently installed packages
 INSTALLED="$(pacman -Qq)"
 
-# Filter packages that are not already installed
+# Read package names: drop CRs, # comments, surrounding spaces and blank lines.
+# Keep only the names that are not already installed.
 mapfile -t MISSING_PKGS < <(
-  grep -vxFf <(printf "%s\n" "$INSTALLED") "$PKGLIST" || true
+  sed -e 's/\r$//' -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+      -e '/^$/d' "$PKGLIST" |
+    grep -vxFf <(printf "%s\n" "$INSTALLED") || true
 )
 
 if (( ${#MISSING_PKGS[@]} == 0 )); then
-  echo "All packages are already installed."
+  echo "✅ All packages are already installed."
   exit 0
 fi
 
-echo "Installing missing packages using $INSTALLER"
+echo "📦 Installing missing packages using $INSTALLER"
 
 if [[ "$INSTALLER" == "pacman" ]]; then
   sudo pacman -S --needed "${MISSING_PKGS[@]}"
