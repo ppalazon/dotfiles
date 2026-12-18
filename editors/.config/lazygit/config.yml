@@ -1,4 +1,30 @@
 git:
   diffRenderers:
     - colorArg: always
-      command: delta --dark --paging=never --features="-side-by-side line-numbers decorations"r
+      command: delta --dark --paging=never --features="-side-by-side line-numbers decorations"
+customCommands:
+  - key: 'x'
+    context: 'commits'
+    description: 'List unpushed commits without a valid signature'
+    command: 'git check-signed || true'
+    output: popup
+    outputTitle: 'Unsigned unpushed commits'
+  - key: 'X'
+    context: 'commits'
+    description: 'Sign unpushed commits'
+    prompts:
+      - type: 'menu'
+        title: 'Sign unpushed commits'
+        key: 'Run'
+        options:
+          - name: 'dry run'
+            description: 'list what would be rewritten'
+            value: 'git sign-unpushed --dry-run'
+          - name: 'sign'
+            description: 'keep the authors'
+            value: 'git sign-unpushed'
+          - name: 'sign and reset author'
+            description: 'replace the author on every rewritten commit'
+            value: 'git sign-unpushed --reset-author'
+    command: '{{.Form.Run}}'
+    output: terminal
