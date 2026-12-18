@@ -221,20 +221,20 @@ Both commands check `@{upstream}..HEAD`, or every commit that no remote-tracking
 
 `git sign-unpushed` rebases from the oldest unsigned commit. Earlier commits keep their hashes. Every commit from that point on gets a new hash, and you become the committer. Authors stay unchanged unless you pass `--reset-author`, which applies to every rewritten commit. The command prints the previous tip with the `git reset --hard` command that restores it.
 
-### Run the checks from lazygit
+### Run the signing commands from lazygit
 
-Lazygit can run both commands from its Commits tab. The [lazygit configuration](https://github.com/ppalazon/dotfiles/blob/HEAD/editors/.config/lazygit/config.yml) defines two custom commands:
+Lazygit can run `git check-signed` and `git sign-unpushed` from its Commits tab. The [lazygit configuration](https://github.com/ppalazon/dotfiles/blob/HEAD/editors/.config/lazygit/config.yml) defines two custom commands:
 
 | Key | Action |
 | --- | --- |
-| `x` | Runs `git check-signed` and lists the unsigned unpushed commits in a popup. |
+| `x` | Runs `git check-signed` and shows its output in a popup: the unsigned unpushed commits, the all-signed message, or the refusal for a repository config that can run programs. |
 | `X` | Opens a menu with `git sign-unpushed --dry-run`, `git sign-unpushed` and `git sign-unpushed --reset-author`. |
 
-The `X` command runs in the terminal. Lazygit suspends itself, so the GnuPG passphrase prompt can appear, and it waits for Enter before it returns. The script prints the previous tip with the `git reset --hard` command that restores it.
+The `X` custom command runs in the terminal. Lazygit suspends itself, so the GnuPG passphrase prompt can appear. By default it then waits for Enter, so the terminal output, including the previous tip, stays visible. The `--dry-run` entry rewrites nothing and prints no tip.
 
-The steps and safeguards on this page apply unchanged. Close the workspace session first, and keep `~/bin/sh` on the PATH that lazygit inherits, because Git finds the subcommands there.
+Follow [Sign and push on the host](#sign-and-push-on-the-host) and the [Safeguards](#safeguards) unchanged. Keep `~/bin/sh` on the PATH that lazygit inherits, because Git finds the subcommands there.
 
-A test ran lazygit 0.68.0 in a pseudo-terminal against a throwaway repository, a throwaway GnuPG key with a passphrase and `pinentry-tty`. Pressing `x` listed both unsigned commits. The dry run and then `sign` rewrote them with valid signatures, left the pushed commit unchanged and made `git check-signed` exit 0. The `--reset-author` entry, a graphical pinentry and your real key are untested.
+A test ran lazygit 0.68.0 in a pseudo-terminal against a repository with two unsigned unpushed commits and one pushed commit. It used a throwaway GnuPG key with a passphrase and `pinentry-tty`. The `x` custom command listed the two unsigned commits. The `--dry-run` entry changed nothing, and the `git sign-unpushed` entry rewrote both commits with valid signatures. The pushed commit kept its hash, and `git check-signed` then exited 0. The `--reset-author` entry, a graphical pinentry and your real key are untested.
 
 ### Safeguards
 
@@ -430,7 +430,7 @@ The launcher rejects broad or sensitive selections, external Git metadata and li
 | `scripts/bin/sh/git-check-signed`, `scripts/bin/sh/git-sign-unpushed` → `~/bin/sh/` | The `git check-signed` and `git sign-unpushed` host subcommands. | Verify and add signatures that the sandbox cannot make. | Without `~/bin/sh` on PATH, Git cannot find the subcommands; the hook falls back to `~/bin/sh/git-check-signed`. |
 | `editors/.config/git/hooks/` → `~/.config/git/hooks/` | The `pre-push` signature gate, the `chain-hooks` shim and symlinks to it for nine other hook names. | A global hooks path hides repository hooks, and the shim runs them again. | Removing `chain-hooks` stops repository hooks such as pre-commit; a repository-local `core.hooksPath` bypasses the gate. |
 | `editors/.config/git/config` → `~/.config/git/config` | Sets `core.hooksPath = ~/.config/git/hooks`. | Applies the gate to every repository on the host. | Removing the line disables the gate and the shim for all repositories. |
-| `editors/.config/lazygit/config.yml` → `~/.config/lazygit/config.yml` | Custom commands `x` and `X` in the Commits tab, beside the diff renderer. | Run the signing commands without leaving lazygit. | Without `~/bin/sh` on lazygit's PATH, Git cannot find the subcommands. |
+| `editors/.config/lazygit/config.yml` → `~/.config/lazygit/config.yml` | Custom commands `x` and `X` in the Commits tab, plus the `delta` diff renderer. | Run the signing commands without leaving lazygit. | Without `~/bin/sh` on lazygit's PATH, Git cannot find the subcommands. |
 
 Runtime settings writes affect the dedicated `.omp/agent/config.yml`; the explicit curated overlay stays authoritative unless the operator supplies another overlay or runtime flag. Browser/computer integration, shared LSP, project skill/MCP loading, memory, autolearn and auto-updates are disabled. System or project-local toolchains remain available; home-based toolchains do not.
 
