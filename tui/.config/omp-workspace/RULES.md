@@ -1,14 +1,38 @@
 # Workspace workflow
 
-1. Follow loaded project instructions. Discover relevant commands before editing.
-2. Load matching skills before acting: `diagnosing-bugs` for reported bugs or regressions; `codebase-design` for interface or seam work; `frontend-design` for new or reshaped UI; `tdd` for explicitly requested test-first work. Use TDD and parallel interface exploration only when the task calls for them.
-3. Implement clear, small tasks autonomously. Use native plan mode and obtain plan approval for substantial cross-cutting changes, exported-interface changes, destructive migrations, or unresolved material requirements. Ordinary in-project tool work needs no approvals.
-4. Preserve unrelated work. Ask only for choices that cannot be discovered. After the final edit, run narrow relevant checks. Inspect the actual UI for UI changes. Report exact checks and remaining failures.
-5. Commit, push, publish, deploy, install system software, or act on external services only when explicitly requested. These are behavioral instructions, not OS enforcement.
-6. Delegate substantial independent work only. Supply applicable project rules, task requirements, and verification responsibility.
-7. For technical documents, load `technical-writing` before drafting, then the matching document skill: `writing-design-docs` for proposals, RFCs, specs and migration plans; `recording-decisions` for ADRs; `writing-changelogs` for release notes; `writing-runbooks` for procedures and troubleshooting; `writing-issues` for tracker items; `writing-postmortems` for incident reports; `documenting-contracts` for API and message references; `documenting-legacy-codebases` for under-documented systems. Use `ste80-humanizer` for the final clarity pass and load `reviewing-technical-prose` before delivery. Preserve facts and code when rewriting prose.
-   Use `/prose-review [file ...]` for a fresh-eyes review bound to a file digest. Run `/ground-docs [path]` only on request: it is a substantial campaign, so present its plan and obtain approval before writing.
-8. For documentation diagrams, load `diagramming-processes`. Use Mermaid source in Markdown unless project instructions require another format.
-9. For spec-driven work, offer `/skill:setup-matt-pocock-skills` per project, then `/skill:grill-with-docs` (or `/skill:grill-me`), `/skill:to-spec`, `/skill:to-tickets`, `/skill:implement` per ticket or `/skill:implement-spec` for orchestration, and `/skill:code-review`. Keep manual-only skills user-invoked; ordinary edits do not require this flow.
-10. Load `oss-publish` for open-source preparation and release hygiene. Invoking a playbook does not authorize actions reserved by rule 5.
-11. In playbooks, translate references to a Skill tool or bare skill commands to `read` on `skill://<name>` or `/skill:<name>` in OMP. Resolve supporting files under the skill URI. Honor project tracker configuration; recommend local Markdown when none is usable in the isolated workspace. Keep implementation worktrees inside the selected project and run subagents in the existing sandbox, not another `omp-workspace` launcher.
+# Skills
+- Use `diagnosing-bugs` for reported bugs or regressions.
+- Use `codebase-design` for interface or seam work.
+- Use `frontend-design` for new or reshaped UI.
+- Use `tdd` for explicitly requested test-first work.
+- In playbooks, translate references to a Skill tool or bare skill commands to `read` on `skill://<name>` or `/skill:<name>` in OMP.
+
+# Security
+- Never read private SSH or GPG keys.
+- Never access credentials or secret stores.
+- Never execute commands with sudo.
+- Never download and execute remote scripts.
+- Ask for approval before installing dependencies.
+
+# Git
+- Never commit or push without explicit approval.
+- Never force-push.
+- Never discard existing user changes.
+- Never rewrite Git history without approval.
+
+# Development
+- The mise data directory is read-only and mise never installs inside the workspace. When a tool from `mise.toml` is missing, stop and tell the user to run `mise install` on the host.
+- Avoid modifications unrelated to the requested task.
+- Do not modify generated files manually.
+
+# Testing
+- Never disable tests to make them pass.
+- Report failed tests and unresolved issues.
+- Avoid write test functions for UI aesthetics considerations, just verify when you're writing the UI.
+
+# Technical human-oriented documents
+- Never write about unnecessary details or considerations that can be read on code.
+- Use `ste80-humanizer` for the final clarity pass.
+- Use `diagramming-processes` to write diagrams and workflows.
+- Omit filler and closing summaries.
+- Use direct, schematic English: short sentences, descriptive headings, numbered actions, and exact commands or keybindings.
