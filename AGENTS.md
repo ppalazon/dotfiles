@@ -52,20 +52,17 @@ This repo is a [GNU stow](https://www.gnu.org/software/stow/) tree. Each top-lev
 
 - Documentation is agent-authored and request-driven. Write or revise docs only when the user requests documentation work.
 - If a code change invalidates an existing article, report the affected page and behavior without silently editing it.
-- Read the `technical-writing` skill before drafting documentation and `reviewing-technical-prose` before delivering it.
 - Write workstation workflow articles: one real task per page, organized around the user's goal rather than individual tools or config files.
-- Use how-to guides for tasks and reference sections for configuration decisions.
-- For reference entries, record **Where** (repo and `$HOME` paths), **What**, **Why**, and **Breaks if**. Mark unsupported rationale as unknown.
+- Use how-to guides for tasks.
 - Start with the outcome and entry point: the command, keybinding, or event that starts the workflow.
-- Cover prerequisites, actions, tool handoffs, persistent state, and the observable result. Include verification and recovery for relevant failure paths.
-- Use direct, schematic English: short sentences, descriptive headings, numbered actions, and exact commands or keybindings. Omit filler and closing summaries.
-- Use Mermaid diagrams for branching workflows, interactions between tools, or state transitions. Use numbered lists for simple linear procedures.
 - Keep diagrams in `mermaid` fences supported by `pymdownx.superfences`. Let diagrams show the flow and prose explain constraints; avoid duplicating each step.
 - Ground prose and diagram arrows in the actual configs and scripts. Link to source paths; label unknowns instead of inventing behavior or motives.
+- For file references, the name of the link is the file name after stow in the `$HOME` directory, and the path with the GitHub blob URL form that the other pages use: `https://github.com/ppalazon/dotfiles/blob/HEAD/<path>`.
 - Extend an existing article when it owns the workflow. Link to shared details instead of maintaining duplicate explanations or per-config inventories.
 - Docs live in `docs/`, built with Zensical to `site/` (gitignored build output).
 - When adding or renaming a doc page, update `project.nav` in `zensical.toml` in the same change.
 - Verify documentation changes with `mise run docs:build` before finishing.
+- Include a reference section with a list of relevant files, scripts, configuration.
 
 ## Verification
 
