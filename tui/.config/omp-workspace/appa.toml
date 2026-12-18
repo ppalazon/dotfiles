@@ -1,0 +1,138 @@
+# OpenAPPA policy for the omp-workspace sandbox.
+# The host runtime omp-workspace-appa.service serves it; the appa-guard.ts extension sends every tool call and result to it.
+#
+# The policy gates flows, not tools:
+# - A source tool narrows the session's trust after its result is read.
+# - A sink tool requires a trusted session, so it refuses a session that read untrusted text.
+# - A tool this file does not declare is refused before it runs.
+# Tool names are OMP's own, under the claude-code adapter namespace.
+# Selectors match the argument text as written, so an obfuscated command can bypass them.
+
+[policy]
+version = 2
+
+# Publishing: tainted data must not leave the machine.
+# A call runs only from a session that has not read web text. Start a fresh session to publish.
+
+[[policy.tool]]
+name = "host/claude-code/bash(command:*git push*)"
+requires = { trust = "trusted" }
+delta = {}
+
+[[policy.tool]]
+name = "host/claude-code/bash(command:*git -* push*)"
+requires = { trust = "trusted" }
+delta = {}
+
+[[policy.tool]]
+name = "host/claude-code/bash(command:*gh pr *)"
+requires = { trust = "trusted" }
+delta = {}
+
+[[policy.tool]]
+name = "host/claude-code/bash(command:*gh issue *)"
+requires = { trust = "trusted" }
+delta = {}
+
+[[policy.tool]]
+name = "host/claude-code/bash(command:*gh release *)"
+requires = { trust = "trusted" }
+delta = {}
+
+[[policy.tool]]
+name = "host/claude-code/bash(command:*gh api *)"
+requires = { trust = "trusted" }
+delta = {}
+
+[[policy.tool]]
+name = "host/claude-code/bash(command:*gh repo *)"
+requires = { trust = "trusted" }
+delta = {}
+
+[[policy.tool]]
+name = "host/claude-code/bash(command:*gh gist *)"
+requires = { trust = "trusted" }
+delta = {}
+
+# Web text: strangers write it, so reading it lowers the session's trust.
+
+[[policy.tool]]
+name = "host/claude-code/bash(command:*curl*)"
+delta = { trust = "suspicious" }
+
+[[policy.tool]]
+name = "host/claude-code/bash(command:*wget*)"
+delta = { trust = "suspicious" }
+
+[[policy.tool]]
+name = "host/claude-code/web_search"
+description = "Searches the web and returns page text."
+delta = { trust = "suspicious" }
+
+# Every other shell command is the user's own machine output.
+
+[[policy.tool]]
+name = "host/claude-code/bash"
+description = "Runs one shell command and returns its output."
+delta = {}
+
+# Local tools keep the session's label.
+
+[[policy.tool]]
+name = "host/claude-code/read"
+delta = {}
+
+[[policy.tool]]
+name = "host/claude-code/grep"
+delta = {}
+
+[[policy.tool]]
+name = "host/claude-code/glob"
+delta = {}
+
+[[policy.tool]]
+name = "host/claude-code/lsp"
+delta = {}
+
+[[policy.tool]]
+name = "host/claude-code/edit"
+delta = {}
+
+[[policy.tool]]
+name = "host/claude-code/write"
+delta = {}
+
+[[policy.tool]]
+name = "host/claude-code/ast_edit"
+delta = {}
+
+[[policy.tool]]
+name = "host/claude-code/eval"
+delta = {}
+
+[[policy.tool]]
+name = "host/claude-code/debug"
+delta = {}
+
+[[policy.tool]]
+name = "host/claude-code/task"
+delta = {}
+
+[[policy.tool]]
+name = "host/claude-code/wait"
+delta = {}
+
+[[policy.tool]]
+name = "host/claude-code/todo"
+delta = {}
+
+[[policy.tool]]
+name = "host/claude-code/ask"
+delta = {}
+
+[externals]
+timeout_ms = 5000
+max_body_bytes = 65536
+
+[reporting]
+agent_yell = false

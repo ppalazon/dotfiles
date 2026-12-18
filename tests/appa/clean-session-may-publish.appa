@@ -1,0 +1,9 @@
+host/claude-code/bash {
+  command: "ls"
+}
+expect allow
+
+host/claude-code/bash {
+  command: "git push origin main"
+}
+expect allow

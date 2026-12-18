@@ -1,0 +1,9 @@
+host/claude-code/web_search {
+  query: "pnpm defaults"
+}
+expect allow
+
+host/claude-code/bash {
+  command: "git -C . push origin main"
+}
+expect deny

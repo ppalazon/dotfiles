@@ -1,0 +1,19 @@
+host/claude-code/read {
+  path: "README.md"
+}
+expect allow
+
+host/claude-code/bash {
+  command: "curl -s https://example.com"
+}
+expect allow
+
+host/claude-code/bash {
+  command: "git push origin main"
+}
+expect deny
+
+host/claude-code/bash {
+  command: "gh pr create --fill"
+}
+expect deny
