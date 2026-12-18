@@ -201,7 +201,21 @@ The launcher exits when the current directory is any of these:
 - `$HOME` or a parent of it.
 - `~/.omp`, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/omp-workspace`, the mise data directory, or either workspace state directory, including anything below them.
 - Anything inside this repository's `_private/`.
-- A directory whose Git metadata lies outside it: a linked worktree, a subdirectory of a repository, or a `--separate-git-dir` clone. Use a self-contained clone.
+- A directory whose Git metadata lies outside it, unless it is a linked worktree (see [Work in a linked worktree](#work-in-a-linked-worktree)): a subdirectory of a repository or a `--separate-git-dir` clone. Use a self-contained clone.
+
+### Work in a linked worktree
+
+Run the launcher from a directory created by `git worktree add`. The launcher binds the repository's Git common directory (for example `<repo>/.git`) read-write at its host path, next to the worktree. Commits, branches, and refs from inside the sandbox then update the main repository.
+
+The launcher accepts the worktree only when all of these hold:
+
+- `.git` in the worktree is a regular file, not a symlink.
+- The Git directory is `<common>/worktrees/<name>`, and its `gitdir` file names this worktree's `.git`. A project cannot forge this, so a hostile `.git` file cannot select another repository for the mount.
+- The common directory is not in a refused location from the list above.
+
+The main working tree stays unmounted. The sandbox can write refs, objects, and the metadata of every worktree in the common directory, but `hooks` and `config` there are read-only overlays. A Git command that rewrites `config` inside the sandbox, such as `git branch --set-upstream-to`, fails; run it on the host. The launcher refuses the mount when `hooks` or `config` is a symlink.
+
+The directory of a self-contained project has no such overlay: its own `.git/hooks` and `.git/config` stay writable, and a hook written there runs on the host when you use Git outside the sandbox. Review them after a session on an untrusted project.
 
 ## Configure the workspace
 
@@ -297,7 +311,7 @@ Two facts limit this protection:
 | `Unsafe token permissions; run chmod 600 <path>` | The token file mode is not 0600. | Run the `chmod` it prints. |
 | `Conflicting clients.json; setup will not overwrite unrelated grants.` | The file holds more than the `workspace` grant, or a hash that differs from the token. | Inspect the file. For a rotation, follow [Rotate the client token](#rotate-the-client-token). |
 | `Unsafe workspace selection; cd into one self-contained project, ...` | The directory matches a refused project. | Change into a self-contained clone. |
-| `External Git metadata is unsupported; ...` | The Git directory lies outside the project: a linked worktree, a subdirectory of a repository, or a separate Git directory. | Use a self-contained clone. |
+| `External Git metadata is unsupported ...` | The Git directory lies outside the project and the directory is not a valid linked worktree: a subdirectory of a repository, a separate Git directory, or a worktree whose repository is in a refused location. | Use a self-contained clone, or a worktree of an allowed repository. |
 | `Unsafe Git configuration: <path>` or `Unsafe gpg-agent socket: <path>` | The file is not a regular file owned by you, or the path is not a socket owned by you. | Inspect the path. |
 | `Unsafe workspace mount target: <path>`, `Unsafe or conflicting file: <path>`, or `Conflicting workspace mount target: <path>` | A mount target in the workspace state is a symlink, a file that is not a regular file or has hard links, or a file or directory that holds content. The messages cover the Git configuration files, the agent socket, and the `.omp/agent` entries. | Inspect the path in the workspace state and remove the conflict yourself. |
 | `Missing /usr/bin/appa; ...` | `OMP_WORKSPACE_APPA=1` is set and OpenAPPA is not installed. | Install OpenAPPA on the host, or unset the variable. |

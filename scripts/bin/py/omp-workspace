@@ -181,16 +181,38 @@ def contained(path, root):
     return path == root or root in path.parents
 
 
-def workspace_path(home):
-    project = Path.cwd().resolve()
-    repo = Path(__file__).resolve().parents[3]
-    private = repo / "_private"
+def unsafe_selection(path, home, private):
     forbidden = [Path(p) for p in ("/etc", "/usr", "/proc", "/sys", "/dev", "/run", "/boot", "/root")]
     forbidden += [home / p for p in (".omp", ".ssh", ".gnupg", ".aws", ".config/omp-workspace", ".local/share/mise",
                                     ".local/state/omp-workspaces", ".local/state/omp-workspace-gateway")]
-    if (project in [Path(p) for p in ("/", "/tmp", "/var", "/opt", "/mnt", "/media")]
-            or contained(home, project) or any(contained(project, p) for p in forbidden)
-            or contained(project, private)):
+    return (path in [Path(p) for p in ("/", "/tmp", "/var", "/opt", "/mnt", "/media")]
+            or contained(home, path) or any(contained(path, p) for p in forbidden)
+            or contained(path, private))
+
+
+def linked_worktree_common(project, git_dir, common, home, private):
+    """Return the Git common directory of a linked worktree, or fail.
+
+    The `.git` file of an untrusted project can point anywhere, so the repository must also point back: its
+    worktrees/<name>/gitdir has to name this project's `.git` file. The project cannot forge that.
+    """
+    link = project / ".git"
+    back = git_dir / "gitdir"
+    if (link.is_symlink() or not link.is_file() or git_dir.parent != common / "worktrees"
+            or contained(project, common) or unsafe_selection(common, home, private)
+            or not back.is_file() or (git_dir / back.read_text().strip()).resolve() != link):
+        raise WorkspaceError("External Git metadata is unsupported unless the directory is a linked worktree of a "
+                             "repository outside the sensitive roots; use a self-contained clone, not a nested selection.")
+    return common
+
+
+def workspace_path(home):
+    """Return (project, private, Git common directory to mount or None)."""
+    project = Path.cwd().resolve()
+    repo = Path(__file__).resolve().parents[3]
+    private = repo / "_private"
+    common = None
+    if unsafe_selection(project, home, private):
         raise WorkspaceError("Unsafe workspace selection; cd into one self-contained project, outside home/state/sensitive roots.")
     if os.access("/usr/bin/git", os.X_OK):
         result = subprocess.run(
@@ -199,11 +221,14 @@ def workspace_path(home):
             env={"PATH": "/usr/bin:/bin", "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"})
         if result.returncode == 0:
             metadata = result.stdout.splitlines()
-            if len(metadata) != 2 or any(not contained(Path(p).resolve(), project) for p in metadata):
-                raise WorkspaceError("External Git metadata is unsupported; use a self-contained clone, not a linked worktree or nested selection.")
+            if len(metadata) != 2:
+                raise WorkspaceError("Cannot validate Git metadata; repair the repository or use a self-contained clone.")
+            git_dir, git_common = (Path(p).resolve() for p in metadata)
+            if not (contained(git_dir, project) and contained(git_common, project)):
+                common = linked_worktree_common(project, git_dir, git_common, home, private)
         elif "not a git repository" not in result.stderr:
             raise WorkspaceError("Cannot validate Git metadata; repair the repository or use a self-contained clone.")
-    return project, private
+    return project, private, common
 
 
 def configuration(home):
@@ -484,7 +509,7 @@ def gpg_mounts(home, state_home):
     return ["--ro-bind", str(path), "/home/omp/.gnupg/S.gpg-agent"], {"GNUPGHOME": "/home/omp/.gnupg"}
 
 
-def sandbox(home, project, private, root, command, token, reporter=None, guard=False):
+def sandbox(home, project, private, common, root, command, token, reporter=None, guard=False):
     directory, state_home = initialize_workspace(home, project)
     args = ["/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--share-net", "--die-with-parent",
             "--new-session", "--cap-drop", "ALL", "--disable-userns", "--assert-userns-disabled",
@@ -516,6 +541,16 @@ def sandbox(home, project, private, root, command, token, reporter=None, guard=F
         if parent != Path("/"):
             args += ["--dir", str(parent)]
     args += ["--bind", str(project), str(project), "--chdir", str(project)]
+    if common is not None:
+        # A linked worktree keeps its objects, refs and index in the main repository's Git directory, writable.
+        args += ["--bind", str(common), str(common)]
+        # Hooks and config run or steer Git on the host, so the sandbox may read them but not change them.
+        for name in ("hooks", "config"):
+            path = common / name
+            if path.is_symlink():
+                raise WorkspaceError(f"Unsafe Git metadata: {path} is a symlink; inspect it manually.")
+            if path.exists():
+                args += ["--ro-bind", str(path), str(path)]
     if contained(private, project) and private.is_dir():
         args += ["--tmpfs", str(private), "--remount-ro", str(private)]
     args += ["--dir", "/home", "--bind", str(state_home), "/home/omp",
@@ -572,7 +607,7 @@ def main():
         if arguments and arguments[0] == "setup":
             parser.error("setup takes no arguments")
         prerequisites()
-        project, private = workspace_path(home)
+        project, private, common = workspace_path(home)
         root = configuration(home)
         shell = bool(arguments and arguments[0] == "shell")
         token = token_file(home, required=not shell)
@@ -599,7 +634,7 @@ def main():
                        "--tools", tools,
                        *arguments]
         print("🏠 Starting isolated workspace; namespace failure is fatal. The host home contributes only the mise data directory, the Git configuration, and the gpg-agent extra socket, all read-only.", file=sys.stderr)
-        return sandbox(home, project, private, root, command, token, reporter, guard)
+        return sandbox(home, project, private, common, root, command, token, reporter, guard)
     except (WorkspaceError, OSError) as error:
         print(f"❌ {error}", file=sys.stderr)
         return 1

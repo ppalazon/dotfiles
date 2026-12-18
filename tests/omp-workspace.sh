@@ -183,7 +183,31 @@ assert os.environ['PATH'] == '/usr/bin:/bin'
                         '-c', 'user.email=test@example.invalid', 'commit', '--quiet', '--allow-empty', '-m', 'fixture'], check=True)
         worktree = base / 'linked-worktree'
         subprocess.run(['/usr/bin/git', '-C', str(git_project), 'worktree', 'add', '--quiet', str(worktree)], check=True)
-        denied(worktree, '/usr/bin/true')
+        run(worktree, '/usr/bin/python3', '-c', '''
+import subprocess, sys
+from pathlib import Path
+git = ['/usr/bin/git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid']
+subprocess.run(git + ['commit', '--quiet', '--allow-empty', '-m', 'in sandbox'], check=True)
+assert subprocess.run(['/usr/bin/git', 'status', '--porcelain'], capture_output=True, text=True, check=True).stdout == ''
+assert [p.name for p in Path(sys.argv[1]).iterdir()] == ['.git'], 'main working tree mounted'
+for name in ('hooks/probe', 'config'):
+    try:
+        with open(Path(sys.argv[1]) / '.git' / name, 'a') as stream:
+            stream.write('invalid')
+    except OSError:
+        pass
+    else:
+        raise AssertionError('common ' + name + ' writable')
+''', str(git_project))
+        assert subprocess.run(['/usr/bin/git', '-C', str(worktree), 'log', '-1', '--format=%s'], check=True,
+                              capture_output=True, text=True).stdout.strip() == 'in sandbox'
+        forged = base / 'forged-worktree'
+        forged.mkdir()
+        (forged / '.git').write_text('gitdir: ' + str(git_project / '.git/worktrees' / worktree.name) + '\n')
+        denied(forged, '/usr/bin/true')
+        nested = git_project / 'nested'
+        nested.mkdir()
+        denied(nested, '/usr/bin/true')
         run(project, '/usr/bin/bash', '-c', 'exit 37', expected=37)
         fixture = base / 'repo'
         copied = fixture / 'scripts/bin/py/omp-workspace'
