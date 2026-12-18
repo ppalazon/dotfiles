@@ -26,6 +26,9 @@ DEPENDENCIES = ("omp", "bwrap", "curl", "systemctl", "python3")
 HERDR_SOURCE = "omp-workspace"
 HERDR_STATES = ("idle", "working", "blocked")
 HERDR_EXTENSION = "/opt/omp-workspace/extensions/herdr-state.ts"
+APPA_URL = "http://127.0.0.1:18787"
+APPA_EXTENSION = "/opt/omp-workspace/extensions/appa-guard.ts"
+GIT_CONFIGS = (".gitconfig", ".config/git/config", ".config/git/identities.conf")
 REPORT_FD = 3
 Reporter = collections.namedtuple("Reporter", "binary pane")
 
@@ -394,7 +397,94 @@ def mise_data(home):
     return path
 
 
-def sandbox(home, project, private, root, command, token, reporter=None):
+def start_guard():
+    """Start the host OpenAPPA runtime and wait until it answers; the guard must never run unanswered."""
+    if not os.access("/usr/bin/appa", os.X_OK):
+        raise WorkspaceError("Missing /usr/bin/appa; install the OpenAPPA package on the host, or unset OMP_WORKSPACE_APPA.")
+    unit = "omp-workspace-appa.service"
+    active = subprocess.run(["/usr/bin/systemctl", "--user", "is-active", "--quiet", unit], check=False)
+    if active.returncode:
+        with socket.socket() as connection:
+            connection.settimeout(0.25)
+            if connection.connect_ex(("127.0.0.1", 18787)) == 0:
+                raise WorkspaceError("Port 18787 is occupied by another listener; resolve the conflict without killing it automatically.")
+    started = subprocess.run(["/usr/bin/systemctl", "--user", "start", unit], check=False)
+    if started.returncode:
+        raise WorkspaceError(f"Could not start {unit}; run the repository's scripts/bin/sh/dotfiles-stow, "
+                             f"then inspect journalctl --user -u {unit}.")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            with opener.open(APPA_URL + "/health", timeout=1) as response:
+                if response.read().strip() == b"ok":
+                    return
+        except (OSError, urllib.error.URLError):
+            pass
+        time.sleep(0.2)
+    raise WorkspaceError(f"The OpenAPPA runtime did not answer; inspect journalctl --user -u {unit}.")
+
+
+def warn(message):
+    print(f"⚠️ {message}", file=sys.stderr)
+
+
+def mount_target(path):
+    """Prepare an empty mount point inside the persistent sandbox home; refuse symlinks and files with content."""
+    secure_dir(path.parent)
+    if path.is_symlink():
+        raise WorkspaceError(f"Unsafe workspace mount target: {path}; remove the symlink manually.")
+    if path.exists():
+        regular_file(path)
+        if path.stat().st_size:
+            raise WorkspaceError(f"Conflicting workspace mount target: {path}; inspect it manually.")
+
+
+def git_mounts(home, state_home):
+    """Mount the host's global Git configuration read-only at the sandbox home (stow symlinks are resolved)."""
+    args = []
+    for name in GIT_CONFIGS:
+        if not os.path.lexists(home / name):
+            continue
+        source = (home / name).resolve(strict=True)
+        info = source.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+            raise WorkspaceError(f"Unsafe Git configuration: {source}; inspect it manually.")
+        mount_target(state_home / name)
+        args += ["--ro-bind", str(source), "/home/omp/" + name]
+    return args
+
+
+def gpg_mounts(home, state_home):
+    """Mount the host gpg-agent's restricted (extra) socket read-only as the sandbox's agent socket.
+
+    Returns (bwrap arguments, environment). The launcher never starts the agent and never reads keys; without
+    a socket it returns ([], {}) and a warning, because signing is optional.
+    """
+    if not os.access("/usr/bin/gpgconf", os.X_OK):
+        warn("Missing /usr/bin/gpgconf; commits cannot be signed inside the workspace.")
+        return [], {}
+    environment = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LANG": "C.UTF-8"}
+    if "GNUPGHOME" in os.environ:
+        environment["GNUPGHOME"] = os.environ["GNUPGHOME"]
+    listed = subprocess.run(["/usr/bin/gpgconf", "--list-dirs", "agent-extra-socket"],
+                            env=environment, capture_output=True, text=True, check=False)
+    path = Path(listed.stdout.strip())
+    if listed.returncode or not path.is_absolute():
+        warn("gpgconf did not report the gpg-agent extra socket; commits cannot be signed inside the workspace.")
+        return [], {}
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        warn(f"gpg-agent extra socket {path} does not exist; start the agent on the host to sign inside the workspace.")
+        return [], {}
+    if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid():
+        raise WorkspaceError(f"Unsafe gpg-agent socket: {path}; inspect it manually.")
+    mount_target(state_home / ".gnupg/S.gpg-agent")
+    return ["--ro-bind", str(path), "/home/omp/.gnupg/S.gpg-agent"], {"GNUPGHOME": "/home/omp/.gnupg"}
+
+
+def sandbox(home, project, private, root, command, token, reporter=None, guard=False):
     directory, state_home = initialize_workspace(home, project)
     args = ["/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--share-net", "--die-with-parent",
             "--new-session", "--cap-drop", "ALL", "--disable-userns", "--assert-userns-disabled",
@@ -436,6 +526,9 @@ def sandbox(home, project, private, root, command, token, reporter=None):
         args += ["--ro-bind", str(mise.resolve(strict=True)), str(mise)]
     for name in ("models.yml", "RULES.md", "agents", "commands", "skills"):
         args += ["--ro-bind", str(root / name), "/home/omp/.omp/agent/" + name]
+    args += git_mounts(home, state_home)
+    gpg_args, gpg_environment = gpg_mounts(home, state_home)
+    args += gpg_args
     environment = {
         "HOME": "/home/omp", "PATH": "/usr/bin:/bin", "SHELL": "/usr/bin/bash",
         "TMPDIR": "/tmp", "TERM": os.environ.get("TERM", "xterm-256color"), "LANG": "C.UTF-8",
@@ -453,10 +546,13 @@ def sandbox(home, project, private, root, command, token, reporter=None):
     for name in ("COLORTERM", "TZ"):
         if name in os.environ:
             environment[name] = os.environ[name]
+    environment.update(gpg_environment)
     if token is not None:
         environment["OMP_WORKSPACE_GATEWAY_TOKEN"] = token
     if reporter is not None:
         environment["OMP_WORKSPACE_HERDR_FD"] = str(REPORT_FD)
+    if guard:
+        environment["OMP_WORKSPACE_APPA_URL"] = APPA_URL
     return run_sandboxed(args + ["--", *command], environment, reporter)
 
 
@@ -481,6 +577,7 @@ def main():
         shell = bool(arguments and arguments[0] == "shell")
         token = token_file(home, required=not shell)
         reporter = None
+        guard = os.environ.get("OMP_WORKSPACE_APPA") == "1" and not shell
         if shell:
             command = arguments[1:] or ["/usr/bin/bash", "--noprofile", "--norc"]
         else:
@@ -492,14 +589,17 @@ def main():
                     for argument in arguments):
                 tools += ",ask"
             reporter = herdr_reporter()
+            if guard:
+                start_guard()
             command = ["/usr/bin/omp", "--profile", "default", "--config", "/opt/omp-workspace/config.yml",
                        "--approval-mode", "yolo", "--no-extensions",
                        *(["-e", HERDR_EXTENSION] if reporter else []),
+                       *(["-e", APPA_EXTENSION] if guard else []),
                        "--no-judge", "--no-spotlight",
                        "--tools", tools,
                        *arguments]
-        print("🏠 Starting isolated workspace; namespace failure is fatal. Only the mise data directory of the host home is mounted, read-only.", file=sys.stderr)
-        return sandbox(home, project, private, root, command, token, reporter)
+        print("🏠 Starting isolated workspace; namespace failure is fatal. The host home contributes only the mise data directory, the Git configuration, and the gpg-agent extra socket, all read-only.", file=sys.stderr)
+        return sandbox(home, project, private, root, command, token, reporter, guard)
     except (WorkspaceError, OSError) as error:
         print(f"❌ {error}", file=sys.stderr)
         return 1
