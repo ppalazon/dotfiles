@@ -19,6 +19,7 @@
 - Never force-push.
 - Never discard existing user changes.
 - Never rewrite Git history without approval.
+- Never configure the identity of an user and email in a project without it.
 
 # Development
 - The mise data directory is read-only and mise never installs inside the workspace. When a tool from `mise.toml` is missing, stop and tell the user to run `mise install` on the host.
