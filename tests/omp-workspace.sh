@@ -190,16 +190,17 @@ for name in ('hooks/probe', 'config'):
     else:
         raise AssertionError('own ' + name + ' writable')
 subprocess.run(['/usr/bin/git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
-                'commit', '--quiet', '--allow-empty', '-m', 'own commit'], check=True)
+                '-c', 'commit.gpgsign=false', 'commit', '--quiet', '--allow-empty', '-m', 'own commit'], check=True)
 ''')
         subprocess.run(['/usr/bin/git', '-C', str(git_project), '-c', 'user.name=Test',
-                        '-c', 'user.email=test@example.invalid', 'commit', '--quiet', '--allow-empty', '-m', 'fixture'], check=True)
+                        '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false',
+                        'commit', '--quiet', '--allow-empty', '-m', 'fixture'], check=True)
         worktree = base / 'linked-worktree'
         subprocess.run(['/usr/bin/git', '-C', str(git_project), 'worktree', 'add', '--quiet', str(worktree)], check=True)
         run(worktree, '/usr/bin/python3', '-c', '''
 import subprocess, sys
 from pathlib import Path
-git = ['/usr/bin/git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid']
+git = ['/usr/bin/git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false']
 subprocess.run(git + ['commit', '--quiet', '--allow-empty', '-m', 'in sandbox'], check=True)
 assert subprocess.run(['/usr/bin/git', 'status', '--porcelain'], capture_output=True, text=True, check=True).stdout == ''
 assert [p.name for p in Path(sys.argv[1]).iterdir()] == ['.git'], 'main working tree mounted'
