@@ -183,7 +183,7 @@ def workspace_path(home):
     repo = Path(__file__).resolve().parents[3]
     private = repo / "_private"
     forbidden = [Path(p) for p in ("/etc", "/usr", "/proc", "/sys", "/dev", "/run", "/boot", "/root")]
-    forbidden += [home / p for p in (".omp", ".ssh", ".gnupg", ".aws", ".config/omp-workspace",
+    forbidden += [home / p for p in (".omp", ".ssh", ".gnupg", ".aws", ".config/omp-workspace", ".local/share/mise",
                                     ".local/state/omp-workspaces", ".local/state/omp-workspace-gateway")]
     if (project in [Path(p) for p in ("/", "/tmp", "/var", "/opt", "/mnt", "/media")]
             or contained(home, project) or any(contained(project, p) for p in forbidden)
@@ -384,6 +384,16 @@ def run_sandboxed(argv, environment, reporter):
         os._exit(1)
 
 
+def mise_data(home):
+    """Return the host mise data directory, or None when mise has installed nothing."""
+    path = home / ".local/share/mise"
+    if not path.exists():
+        return None
+    if not path.is_dir() or path.stat().st_uid != os.getuid():
+        raise WorkspaceError(f"Unsafe mise data directory: {path}; inspect it manually.")
+    return path
+
+
 def sandbox(home, project, private, root, command, token, reporter=None):
     directory, state_home = initialize_workspace(home, project)
     args = ["/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--share-net", "--die-with-parent",
@@ -420,6 +430,10 @@ def sandbox(home, project, private, root, command, token, reporter=None):
         args += ["--tmpfs", str(private), "--remount-ro", str(private)]
     args += ["--dir", "/home", "--bind", str(state_home), "/home/omp",
              "--dir", "/opt", "--ro-bind", str(root), "/opt/omp-workspace"]
+    # Mounted at the host path: venvs and shims embed absolute paths into this directory.
+    mise = mise_data(home)
+    if mise is not None:
+        args += ["--ro-bind", str(mise.resolve(strict=True)), str(mise)]
     for name in ("models.yml", "RULES.md", "agents", "commands", "skills"):
         args += ["--ro-bind", str(root / name), "/home/omp/.omp/agent/" + name]
     environment = {
@@ -429,6 +443,13 @@ def sandbox(home, project, private, root, command, token, reporter=None):
         "OTEL_SDK_DISABLED": "true", "DO_NOT_TRACK": "1", "PI_NO_DESKTOP_NOTIFY": "1",
         "PI_SSH_MULTIPLEXING": "0", "PI_BROWSER_RELAY": "0",
     }
+    if mise is not None:
+        environment.update({
+            "PATH": f"{mise}/shims:/usr/bin:/bin", "MISE_DATA_DIR": str(mise),
+            "MISE_TRUSTED_CONFIG_PATHS": str(project),
+            # The data directory is read-only: a missing tool is an error for the user to fix on the host.
+            "MISE_AUTO_INSTALL": "0", "MISE_EXEC_AUTO_INSTALL": "0", "MISE_NOT_FOUND_AUTO_INSTALL": "0",
+        })
     for name in ("COLORTERM", "TZ"):
         if name in os.environ:
             environment[name] = os.environ[name]
@@ -477,7 +498,7 @@ def main():
                        "--no-judge", "--no-spotlight",
                        "--tools", tools,
                        *arguments]
-        print("🏠 Starting isolated workspace; namespace failure is fatal. Use project/system dependencies, not wider home mounts.", file=sys.stderr)
+        print("🏠 Starting isolated workspace; namespace failure is fatal. Only the mise data directory of the host home is mounted, read-only.", file=sys.stderr)
         return sandbox(home, project, private, root, command, token, reporter)
     except (WorkspaceError, OSError) as error:
         print(f"❌ {error}", file=sys.stderr)

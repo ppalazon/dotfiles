@@ -134,6 +134,29 @@ Path('/home/omp/marker').write_text('persistent')
             'from pathlib import Path; assert not Path("/tmp/transient").exists(); '
             'assert Path("/home/omp/marker").read_text()=="persistent"')
         run(other, '/usr/bin/python3', '-c', 'from pathlib import Path; assert not Path("/home/omp/marker").exists()')
+        mise = home / '.local/share/mise'
+        if mise.is_dir():
+            run(project, '/usr/bin/python3', '-c', '''
+import os, sys
+from pathlib import Path
+mise = Path(sys.argv[1])
+assert mise.is_dir()
+assert os.environ['MISE_DATA_DIR'] == str(mise)
+assert os.environ['PATH'].split(':')[0] == str(mise / 'shims')
+assert os.environ['MISE_AUTO_INSTALL'] == '0'
+try:
+    (mise / 'write-probe').write_text('invalid')
+except OSError:
+    pass
+else:
+    raise AssertionError('mise data writable')
+''', str(mise))
+        else:
+            run(project, '/usr/bin/python3', '-c', '''
+import os
+assert not any(key.startswith('MISE_') for key in os.environ)
+assert os.environ['PATH'] == '/usr/bin:/bin'
+''')
         alias = base / 'alias'
         alias.symlink_to(project, target_is_directory=True)
         run(alias, '/usr/bin/python3', '-c',
@@ -141,7 +164,7 @@ Path('/home/omp/marker').write_text('persistent')
         for path in (Path('/'), home, home.parent, Path('/tmp'), Path('/var'), Path('/opt'),
                      Path('/mnt'), Path('/media'), Path('/etc'), Path('/usr'), Path('/proc'),
                      Path('/sys'), Path('/dev'), Path('/run'), Path('/boot'), Path('/root'),
-                     home / '.omp', home / '.ssh', home / '.gnupg', home / '.aws',
+                     home / '.omp', home / '.ssh', home / '.gnupg', home / '.aws', home / '.local/share/mise',
                      home / '.config/omp-workspace', home / '.local/state/omp-workspaces',
                      home / '.local/state/omp-workspace-gateway'):
             if path.is_dir() and os.access(path, os.X_OK):
