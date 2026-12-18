@@ -34,7 +34,10 @@ plan:
   enabled: true
   defaultOnStartup: false
 retry:
+  fallbackOn: usage-limit
   fallbackChains:
+    anthropic/claude-sonnet-5-5:
+      - openai-codex/gpt-6.1-sol:high
     default: []
 skills:
   enableSkillCommands: true

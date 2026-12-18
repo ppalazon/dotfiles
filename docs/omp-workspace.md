@@ -125,6 +125,7 @@ The launcher resolves `~/.config/omp-workspace/config.yml` to the repository and
 | Add a slash command or a subagent | `commands/<name>.md` or `agents/<name>.md` |
 | Point a provider at another endpoint | `models.yml` |
 | Grant another model | `MODEL_IDS` in the launcher, see below |
+| Change the model that replaces another on a usage limit | `retry` in `config.yml`, see [Fall back to another model on a usage limit](#fall-back-to-another-model-on-a-usage-limit) |
 
 ### Grant another model
 
@@ -135,6 +136,14 @@ The gateway grant lists the models in `MODEL_IDS` inside the launcher. `enabledM
 3. Add the id to `enabledModels` in `config.yml`, and set any `modelRoles` that use it.
 4. For a new provider prefix, add an entry to `models.yml` with the same `baseUrl`, `apiKey: OMP_WORKSPACE_GATEWAY_TOKEN`, and `transport: pi-native`.
 5. Run `omp-workspace setup` on the host. It rewrites the grant, and it waits up to 10 seconds for the gateway to list every id in `MODEL_IDS`.
+
+### Fall back to another model on a usage limit
+
+`retry.fallbackChains` in `config.yml` maps a model to the models that replace it. `config.yml` maps `anthropic/claude-sonnet-5-5` to `openai-codex/gpt-6.1-sol:high`. `retry.fallbackOn: usage-limit` limits the switch to quota windows, spend caps, and exhausted balances. Other provider errors retry the same model. The default `any` switches on every provider error.
+
+OMP returns to the primary model when its cooldown ends (`retry.fallbackRevertPolicy`, default `cooldown-expiry`). The `default: []` entry keeps every model without its own chain free of fallbacks.
+
+A fallback model must be in the gateway grant and have a host login. Both models meet this today. For a third model, follow [Grant another model](#grant-another-model) first. After a switch, the same client token spends the other account's quota. This flow comes from the OMP settings documentation and is untested in the workspace.
 
 ### Reset the state of one project
 
