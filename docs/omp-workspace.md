@@ -1,551 +1,247 @@
 # Work on one project with OMP
 
+Run `omp-workspace` inside a project directory to start OMP in a sandbox that sees one project and a read-only system. The sandbox holds no provider credentials. It reaches the models through a gateway that runs on the host.
+
 ```bash
 cd <project>
 omp-workspace
 ```
 
-Run initial setup below before the first launch. The [launcher](https://github.com/ppalazon/dotfiles/blob/HEAD/scripts/bin/py/omp-workspace) gives the whole assistant a project-only filesystem and a separate process namespace. Ordinary `/usr/bin/omp` remains unprotected and unchanged.
+The launcher is [`~/bin/py/omp-workspace`](https://github.com/ppalazon/dotfiles/blob/HEAD/scripts/bin/py/omp-workspace). It starts `omp` under Bubblewrap with a fixed environment, the curated configuration in [`~/.config/omp-workspace/`](https://github.com/ppalazon/dotfiles/tree/HEAD/tui/.config/omp-workspace), and a client token for the host gateway. This page calls one project's sandbox plus its saved state a workspace.
 
-OMP is the installed Pi-derived coding assistant. Its native user discovery uses `.omp/agent`; generic Pi configuration recipes may use different paths. The [workspace configuration](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/config.yml) keeps the stock system prompt.
+## Prerequisites and first run
 
-## Set up the host
+The launcher needs `omp`, `bwrap`, `curl`, `systemctl`, and `python3` in `/usr/bin`. It stops with a message when one is missing. Run `./scripts/bin/sh/dotfiles-stow` first. It links the configuration and the two user services into `$HOME`.
 
-The tested prerequisites are OMP 19.6.1 and Bubblewrap 0.13.1 on Linux with unprivileged user namespaces. Python 3, curl, Git for repository checks, GNU Stow and a running systemd user manager are also needed. The launcher installs nothing.
-
-1. Check the sandbox and assistant versions:
+1. Log in to each provider on the host, outside any workspace:
 
    ```bash
-   /usr/bin/omp --version
-   /usr/bin/bwrap --version
+   omp login anthropic
+   omp login openai-codex
    ```
 
-2. Apply the repository's Stow packages from `~/dotfiles`:
-
-   ```bash
-   ./scripts/bin/sh/dotfiles-stow
-   ```
-
-   The scripts package exposes `~/bin/py/omp-workspace`. Keep `~/bin/py` on the host PATH, or use that full path. The sandbox receives only the system PATH.
-
-3. Initialize the scoped model gateway on the host:
+2. Run the setup on the host:
 
    ```bash
    omp-workspace setup
    ```
 
-   Setup creates private client state, reloads the user units, starts the gateway and checks model availability. Repeating setup retains the token. Neither service is enabled at login; normal launches start them on demand.
+Setup prints `✅ Workspace gateway ready for anthropic/claude-sonnet-5-5, openai-codex/gpt-6.1-sol; token retained on repeated setup.` when it succeeds. Repeating the setup keeps the existing token.
 
-4. Select a self-contained project and launch:
+| Command | Effect |
+|---|---|
+| `omp-workspace setup` | Creates the client token and the model grant, then starts the gateway and waits up to 10 seconds for it. |
+| `omp-workspace [OMP_ARGUMENTS...]` | Starts the gateway when it is not running, then runs OMP in the sandbox. The arguments reach `omp` unchanged. |
+| `omp-workspace shell [COMMAND...]` | Runs the command in the same sandbox, or Bash when you give none. It does not start the gateway, and it works without a token. |
 
-   ```bash
-   cd <project>
-   omp-workspace
-   ```
+## Sandbox and launcher behavior
 
-The default host profile needs usable Anthropic and OpenAI Codex credentials. Setup and normal startup require both configured models to appear in the gateway catalog, even when you intend to use only one. If setup names a missing provider, follow the login recovery branch below. Provider credentials stay outside the workspace.
-
-## Choose a model
-
-The [configuration](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/config.yml) enables these models:
-
-| Model | Selector | Configured use |
-| --- | --- | --- |
-| Claude Sonnet 5.5 | `anthropic/claude-sonnet-5-5` | Default for every chat role and `judge`, with `:high` thinking. |
-| GPT-6.1 Sol | `openai-codex/gpt-6.1-sol` | Optional model for the main session. |
-
-Launch with Sonnet using the entry command at the top of this page. To select Sol:
-
-```bash
-cd <project>
-omp-workspace --model openai-codex/gpt-6.1-sol
-```
-
-`--model` selects the main conversation model for that launch. It does not rewrite the stored plan, task or helper-role settings. The configured fallback chain is empty, so Sol is not an automatic fallback for Sonnet.
-
-Both [provider overrides](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/models.yml) use `pi-native` transport through the same host gateway. Selecting Sol does not expose OpenAI credentials to the workspace.
-
-## Give the assistant a task
-
-Use a direct prompt for a small, clear edit. Use `/work` when you want the persistent workflow applied explicitly:
-
-```text
-/work Add --json to the report command. Preserve its existing text output and avoid new dependencies. Acceptance: the existing CLI tests pass, and report --json emits valid JSON for an empty dataset.
-```
-
-Project-local instructions remain applicable. The workspace rules ask the agent to discover relevant checks before editing, preserve unrelated work and verify the completed change. Review those instructions before sharing a project.
-
-| Entry point | Use |
-| --- | --- |
-| `/work <goal and observable acceptance criteria>` | Apply the [workspace rules](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/RULES.md) to a task. |
-| `Alt+Shift+P` | Toggle native plan mode. Approve a plan before substantial cross-cutting changes, exported interfaces, destructive migrations or unresolved material requirements. |
-| `/review` | Use OMP's built-in review workflow for the change. |
-| `/verify` | Discover and run narrow checks; report failures without concealing them through edits. |
-| `/prose-review [file ...]` | Run a fresh-eyes prose review bound to each file's SHA-256 digest. See [Write and review documents](#write-and-review-documents). |
-| `/ground-docs [path]` | Start a documentation campaign for an existing system. It presents a plan and waits for your approval before writing. |
-| `/skill:tdd <task>` | Explicitly request test-first work. |
-| `omp-workspace --continue` | Continue the previous saved session for this workspace. |
-| `omp-workspace --resume` | Select a saved session. |
-| `/new` | Start a fresh session for an unrelated task. |
-| `/handoff` | Generate a handoff for a successor session. |
-
-Use the writing and spec workflows below when they fit the task. Ordinary edits do not require TDD or parallel interface exploration. Instructions improve consistency; model output remains nondeterministic.
-
-The agent may perform ordinary in-project work without tool approvals (`yolo`). The rules reserve commits, pushes, publication, deployment, system-software installation and external-service actions for explicit requests. Those restrictions are behavioral, not OS enforcement. Commits made in the sandbox are unsigned and cannot be pushed from it; see [Commit and sign](#commit-and-sign).
-
-## Choose skills
-
-The [skill allowlist](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/config.yml) and [vendored files](https://github.com/ppalazon/dotfiles/tree/HEAD/tui/.config/omp-workspace/skills/) define the catalog below. All entries accept `/skill:<name> <task>` and work with either allowed model.
-
-Manual skills require an explicit request. Task-matched skills are available for the agent to load when relevant. Their invocation is not deterministic.
-
-| Skill | Use | Invocation |
-| --- | --- | --- |
-| `code-review` | Review a change against project standards and its originating spec. Supply a fixed point and configure the project tracker first. | Task-matched |
-| `codebase-design` | Design module interfaces, boundaries and test seams. | Task-matched |
-| `diagnosing-bugs` | Build a feedback loop for errors, regressions or slowness. | Task-matched |
-| `diagramming-processes` | Document behavior, workflows, state transitions and system interactions. | Task-matched |
-| `documenting-contracts` | Write API, message and file-format references for callers who integrate with an interface. | Task-matched |
-| `documenting-legacy-codebases` | Rebuild documentation from the code of an inherited or under-documented system. | Task-matched |
-| `domain-modeling` | Sharpen domain terms and maintain the glossary and ADRs. | Task-matched |
-| `frontend-design` | Build or reshape UI. | Task-matched |
-| `grill-me` | Interview the user about a plan without recording domain documents. | Manual |
-| `grill-with-docs` | Interview the user while recording glossary terms and decisions. | Manual |
-| `grilling` | Run the interview used by the two grilling wrappers. | Task-matched |
-| `implement` | Implement a ticket or spec with TDD and code review. | Manual |
-| `implement-spec` | Orchestrate a spec's ticket graph through implementer subagents. | Manual |
-| `oss-publish` | Prepare licenses, public-facing repository files, quality gates and release hygiene. | Task-matched |
-| `recording-decisions` | Record a decision already made as an ADR or decision-log entry. | Task-matched |
-| `reviewing-technical-prose` | Review technical prose, including the final check before delivery. | Task-matched |
-| `setup-matt-pocock-skills` | Configure a project's tracker, triage vocabulary and domain-document layout. | Manual |
-| `ste80-humanizer` | Make prose clearer and less formulaic while preserving facts and code. | Task-matched |
-| `tdd` | Develop behavior test-first when requested. | Task-matched |
-| `technical-writing` | Draft or revise technical documents using evidence and the house style. | Task-matched |
-| `to-spec` | Synthesize the current discussion into a spec for the configured tracker. | Manual |
-| `to-tickets` | Split a spec into vertical implementation tickets with blocking relationships. | Manual |
-| `writing-changelogs` | Write changelog entries and release notes. | Task-matched |
-| `writing-design-docs` | Write proposals, RFCs, design docs, specs and migration plans. | Task-matched |
-| `writing-issues` | Write epics, stories, tasks, bug reports, spikes and acceptance criteria. | Task-matched |
-| `writing-postmortems` | Write postmortems, incident reports and root-cause analyses. | Task-matched |
-| `writing-runbooks` | Write runbooks, setup and release procedures, and troubleshooting entries. | Task-matched |
-
-The persistent rules tell the agent to load `technical-writing` before drafting any technical document, then the specialized skill that matches the document type. They also ask for `ste80-humanizer` as the final clarity pass and `reviewing-technical-prose` before delivery. Documentation diagrams use `diagramming-processes` and Mermaid source in Markdown unless the project requires another format. `diagram-design` is not included.
-
-Start a new workspace session after changing the installed catalog. Project skill discovery and the host's other installed skills remain disabled. Playbook references to a "Skill tool" or bare skill commands map to OMP's `read` on `skill://<name>` or `/skill:<name>`.
-
-### Write and review documents
-
-The [technical-writer collection](https://github.com/riekelt/technical-writer) supplies the eleven writing skills in the table above, two agents and two commands:
-
-| Entry | What it does |
-| --- | --- |
-| `/prose-review [file ...]` | Computes the SHA-256 of each file, dispatches one `prose-reviewer` agent per file and relays the verdicts, most severe first. With no files it reviews changed and untracked Markdown files. It applies no fixes. |
-| `/ground-docs [path]` | Surveys a system, presents a documentation plan for your approval, then runs a `doc-grounder` agent per subsystem, each followed by a `prose-reviewer` pass. |
-| `prose-reviewer` agent | Reviews a document and never edits it. The verdict is PASS only when nothing above OBS remains. |
-| `doc-grounder` agent | Checks one document against the code at HEAD and returns a draft, findings-note lines and unknowns entries. It never edits; the main session writes the files. |
-
-After you change a reviewed file, review it again: an edit voids the verdict bound to the old digest.
-
-The commands and agents were written for Claude Code. In the sandbox, OMP lists both commands, lists both agents in its task tool and loads the supporting files. Running either command end to end is untested, because each makes model calls. The agents' `skills:` field acts as an allowlist of the skills each agent receives. Their `model: sonnet` selector is expected to match the enabled Sonnet model; that is unverified.
-
-### Develop a spec
-
-This optional path uses the core Matt Pocock workflow, not every skill in that collection. Command discovery and supporting-file loading were tested. The end-to-end project setup, tracker publication and implementation path is untested.
-
-1. Run `/skill:setup-matt-pocock-skills` once for the project. Use its configured tracker. If none is usable inside the sandbox, choose the local Markdown option.
-2. Run `/skill:grill-with-docs <idea>` to settle requirements and domain terms. Use `grill-me` instead when you want a stateless interview.
-3. Run `/skill:to-spec` after the discussion. It synthesizes the existing context rather than starting another interview.
-4. Run `/skill:to-tickets` against the spec. Review and approve the proposed slices and blocking relationships before publication.
-5. Run `/skill:implement <ticket reference>` for one ticket, or `/skill:implement-spec <spec reference>` to orchestrate the graph. Pass the spec and ticket references when starting a fresh session.
-6. Use `/skill:code-review <fixed point>` when requesting a two-axis standards/spec review directly. The implementation playbooks also include code review.
-
-Keep implementation worktrees inside the selected project and run subagents in the existing sandbox. Do not start another `omp-workspace` launcher from a linked worktree. External tracker access still needs credentials available within the allowed boundary. Never mount the host credential store to make it work.
-
-Invoking a playbook does not authorize its commit, push, publication or external-tracker steps. Those actions remain subject to the explicit-request rule above. `oss-publish` prepares a release; merely loading it does not authorize one. Roll back project edits through the human-reviewed Git and backup process at the end of this guide.
-
-## Commit and sign
-
-Commits made in the sandbox are unsigned, and the sandbox cannot push. Sign and push from the host after the session ends. The rules ask the agent to commit only when you request it.
+The launcher checks the prerequisites, the project path, the configuration, and the client token before it starts the sandbox. Any failed check ends the run with exit code 1 and a message that names the fix.
 
 ```mermaid
 flowchart TD
-    A[Agent commits in the sandbox, unsigned] --> B[You close the workspace session]
-    B --> C{git check-signed}
-    C -- all signed --> G[git push]
-    C -- unsigned commits --> D[git sign-unpushed]
-    D -- signing fails --> E["Branch unchanged: fix the key or agent and retry"]
-    D -- signed --> G
-    G --> H{pre-push hook}
-    H -- unsigned commit found --> I[Push refused]
-    H -- all signed --> J[Repository pre-push hook, then the remote]
+  A["omp-workspace in a project"] --> B{"Prerequisites, project path,<br/>configuration, client token"}
+  B -->|fail| X["Exit 1 with a message"]
+  B -->|pass| C["Start the gateway service"]
+  C --> D{"Gateway lists both models?"}
+  D -->|no| X
+  D -->|yes| E["Bubblewrap sandbox"]
+  E --> F["omp with the curated configuration"]
 ```
 
-### What the sandbox lacks
+### Filesystem, processes, and network
 
-A test in the sandbox with a throwaway project showed these limits:
+| Item | Access | Notes |
+|---|---|---|
+| Project directory | read-write | Mounted at its host path. Its parent directories are empty. |
+| `_private/` inside the project | empty, read-only | Masks this repository's private directory when the project contains it, as when the project is this repository. |
+| `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64` | read-only | The last four are symlinks into `/usr`. |
+| `/etc` | read-only files | Generated `passwd` and `group` (user `omp`), `resolv.conf`, and the CA bundle. Nothing else. |
+| `/tmp`, `/run` | read-write | Empty tmpfs, discarded on exit. |
+| `/home/omp` | read-write, saved | One state directory for each project. |
+| `/opt/omp-workspace` | read-only | The curated configuration directory. |
+| `/home/omp/.omp/agent/{models.yml,RULES.md,agents,commands,skills}` | read-only | Five entries bound from the curated directory. The rest of `/home/omp` is the writable state. |
+| mise data directory | read-only | Mounted at its host path when it exists. Its shims lead `PATH`, and mise never installs tools. |
+| Processes | isolated | Own PID namespace, all capabilities dropped, nested user namespaces disabled, and the sandbox ends with the launcher. |
+| Network | shared with the host | The sandbox uses the host network namespace. |
 
-- Git is `/usr/bin/git`, but there is no global Git config. `git commit` fails with "Author identity unknown" until an identity is supplied.
-- There is no GnuPG key or agent socket in the sandbox, so commits are unsigned.
-- SSH remotes fail host-key verification, and HTTPS pushes find no credentials. The shared network still allows public fetches.
+Run from inside a workspace on 2026-12-16, `mount` showed these mounts and `grep CapEff /proc/self/status` showed an empty capability set (`CapEff: 0000000000000000`).
 
-Ask the agent to pass the identity per command, for example `git -c user.name=... -c user.email=... commit`. That keeps a placeholder out of the project's `.git/config`, so the host later signs with your own identity.
+The state directory is `~/.local/state/omp-workspaces/<sha256 of the project path>/home`. A project at another path gets another state, with its own OMP sessions and databases.
 
-### Sign and push on the host
+The environment is an allow-list. The sandbox sets `HOME`, `PATH`, `SHELL`, `TMPDIR`, `LANG`, and seven OMP and telemetry variables. It also sets the `MISE_*` variables when the mise data directory exists, `OMP_WORKSPACE_GATEWAY_TOKEN` when the token file exists ([Credential flow](#credential-flow)), and `OMP_WORKSPACE_HERDR_FD` when the launcher reports to Herdr ([Herdr status reports](#herdr-status-reports)). It copies only `TERM`, `COLORTERM`, and `TZ` from the host. Provider API keys, `SSH_AUTH_SOCK`, proxy settings, `DISPLAY`, and the D-Bus address never enter.
 
-1. Close the workspace session, so the agent cannot change the history while you rewrite it.
-2. In the project, list the commits that lack a valid signature:
+### OMP settings
 
-   ```bash
-   git check-signed
-   ```
+The launcher runs `omp` with `--config /opt/omp-workspace/config.yml`, `--approval-mode yolo`, `--no-extensions`, `--no-judge`, and `--no-spotlight`. Approval mode `yolo` runs every tool call without a prompt, so the sandbox is the only limit on what a command can do.
 
-3. Preview what the next step rewrites:
+- Tools: `read`, `edit`, `write`, `bash`, `grep`, `glob`, `eval`, `task`, `wait`, `todo`, `web_search`, `lsp`, `ast_edit`, and `debug`. The `ask` tool joins them only when stdin is a terminal and the arguments do not select print or mode.
+- Switched off in [`~/.config/omp-workspace/config.yml`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/config.yml): resume, autolearn, browser, computer use, memory, project MCP configuration, marketplace updates, telemetry export, automatic updates, and configuration discovery from other agent tools.
+- Models: `anthropic/claude-sonnet-5-5` fills all 12 model roles at `:high`. `openai-codex/gpt-6.1-sol` is enabled but holds no role.
 
-   ```bash
-   git sign-unpushed --dry-run
-   ```
+### Rules, skills, commands, and agents
 
-4. Sign them. Add `--reset-author` when the sandbox used a placeholder author:
+These files come from the repository, so every workspace loads the same set.
 
-   ```bash
-   git sign-unpushed
-   ```
+- [`~/.config/omp-workspace/RULES.md`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/RULES.md) holds instructions on skills, security, Git, development, testing, and documents. The model reads them as instructions. The sandbox enforces few of them. It does not stop a commit without approval, for example.
+- [`~/.config/omp-workspace/skills/`](https://github.com/ppalazon/dotfiles/tree/HEAD/tui/.config/omp-workspace/skills) holds the skills that `skills.includeSkills` lists.
+- [`~/.config/omp-workspace/commands/`](https://github.com/ppalazon/dotfiles/tree/HEAD/tui/.config/omp-workspace/commands) adds `/work`, `/verify`, `/ground-docs`, `/prose-review`, and `/context-doc`.
+- [`~/.config/omp-workspace/agents/`](https://github.com/ppalazon/dotfiles/tree/HEAD/tui/.config/omp-workspace/agents) adds the `doc-grounder` and `prose-reviewer` subagents.
 
-5. Push. The pre-push hook checks the signatures once more:
+### Herdr status reports
 
-   ```bash
-   git push
-   ```
+In the default mode (not `shell`) and inside a Herdr pane, the launcher stays alive as a supervisor and loads [`~/.config/omp-workspace/extensions/herdr-state.ts`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/extensions/herdr-state.ts). The extension writes the agent state (`idle`, `working`, or `blocked`) to a pipe. The launcher validates each line, then reports it to Herdr from the host, and it releases the pane when OMP exits. The launcher drops a line longer than 1024 bytes, a line with an unknown state, and a line whose message is not a string. It replaces non-printable characters in a message with spaces, trims the message, and cuts it to 120 characters.
 
-Both commands check `@{upstream}..HEAD`, or every commit that no remote-tracking branch contains when the branch has no upstream. Pass a `<base>` to `git sign-unpushed` to use `<base>..HEAD` instead. Run `git-check-signed --help` or `git-sign-unpushed --help` for usage; `git <subcommand> --help` looks for a man page that does not exist.
+The completion setting in [`~/.config/herdr/omp-notifications.yml`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/herdr/omp-notifications.yml) applies to host `omp`, not to the workspace. [`~/.bash.d/herdr-notifications.sh`](https://github.com/ppalazon/dotfiles/blob/HEAD/base/.bash.d/herdr-notifications.sh) adds the file to `PI_CONFIG_FILES` in Herdr panes. The sandbox passes no `PI_CONFIG_FILES` and sets `PI_NO_DESKTOP_NOTIFY=1`. The file's comment says Herdr already notifies on completion through its own OMP integration.
 
-`git sign-unpushed` rebases from the oldest unsigned commit. Earlier commits keep their hashes. Every commit from that point on gets a new hash, and you become the committer. Authors stay unchanged unless you pass `--reset-author`, which applies to every rewritten commit. The command prints the previous tip with the `git reset --hard` command that restores it.
+### Projects the launcher refuses
 
-### Run the signing commands from lazygit
+The launcher exits when the current directory is any of these:
 
-Lazygit can run `git check-signed` and `git sign-unpushed` from its Commits tab. The [lazygit configuration](https://github.com/ppalazon/dotfiles/blob/HEAD/editors/.config/lazygit/config.yml) defines two custom commands:
+- Exactly `/`, `/tmp`, `/var`, `/opt`, `/mnt`, or `/media`.
+- `/etc`, `/usr`, `/proc`, `/sys`, `/dev`, `/run`, `/boot`, `/root`, or anything below them.
+- `$HOME` or a parent of it.
+- `~/.omp`, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/omp-workspace`, the mise data directory, or either workspace state directory, including anything below them.
+- Anything inside this repository's `_private/`.
+- A directory whose Git metadata lies outside it: a linked worktree, a subdirectory of a repository, or a `--separate-git-dir` clone. Use a self-contained clone.
 
-| Key | Action |
-| --- | --- |
-| `x` | Runs `git check-signed` and shows its output in a popup: the unsigned unpushed commits, the all-signed message, or the refusal for a repository config that can run programs. |
-| `X` | Opens a menu with `git sign-unpushed --dry-run`, `git sign-unpushed` and `git sign-unpushed --reset-author`. |
+## Configure the workspace
 
-The `X` custom command runs in the terminal. Lazygit suspends itself, so the GnuPG passphrase prompt can appear. By default it then waits for Enter, so the terminal output, including the previous tip, stays visible. The `--dry-run` entry rewrites nothing and prints no tip.
+The launcher resolves `~/.config/omp-workspace/config.yml` to the repository and mounts that directory. An edit in the repository applies at the next launch, with no new stow run. The launcher refuses to start when `config.yml`, `models.yml`, `RULES.md`, `agents`, `commands`, `skills`, or `extensions` is missing or is a symlink inside that directory.
 
-Follow [Sign and push on the host](#sign-and-push-on-the-host) and the [Safeguards](#safeguards) unchanged. Keep `~/bin/sh` on the PATH that lazygit inherits, because Git finds the subcommands there.
+| Goal | Edit in `tui/.config/omp-workspace/` |
+|---|---|
+| Change OMP settings, model roles, or the skill list | `config.yml` |
+| Change the instructions the model loads | `RULES.md` |
+| Add a skill | A new directory in `skills/`, and its name in `skills.includeSkills` |
+| Add a slash command or a subagent | `commands/<name>.md` or `agents/<name>.md` |
+| Point a provider at another endpoint | `models.yml` |
+| Grant another model | `MODEL_IDS` in the launcher, see below |
 
-A test ran lazygit 0.68.0 in a pseudo-terminal against a repository with two unsigned unpushed commits and one pushed commit. It used a throwaway GnuPG key with a passphrase and `pinentry-tty`. The `x` custom command listed the two unsigned commits. The `--dry-run` entry changed nothing, and the `git sign-unpushed` entry rewrote both commits with valid signatures. The pushed commit kept its hash, and `git check-signed` then exited 0. The `--reset-author` entry, a graphical pinentry and your real key are untested.
+### Grant another model
 
-### Safeguards
+The gateway grant lists the models in `MODEL_IDS` inside the launcher. `enabledModels` and `modelRoles` in `config.yml` list them again. The launcher does not compare the two, so edit both.
 
-The agent can write the project's `.git/config`, and Git runs some configured programs on the host. Both commands therefore refuse to run when the repository-local config sets any of these keys: `core.fsmonitor`, `gpg.program` and the format-specific `gpg.*.program`, `filter.*`, `diff.*.command`, `diff.*.textconv`, `merge.*.driver`, `include.path` and `includeIf.*`. Inspect the config with `git config --local --list`. Set `GIT_SIGNING_TRUST_LOCAL_CONFIG=1` only for a repository you trust.
+1. On the host, log in to the provider with `omp login <provider>` when it is new.
+2. Add the model id to `MODEL_IDS` in the launcher.
+3. Add the id to `enabledModels` in `config.yml`, and set any `modelRoles` that use it.
+4. For a new provider prefix, add an entry to `models.yml` with the same `baseUrl`, `apiKey: OMP_WORKSPACE_GATEWAY_TOKEN`, and `transport: pi-native`.
+5. Run `omp-workspace setup` on the host. It rewrites the grant, and it waits up to 10 seconds for the gateway to list every id in `MODEL_IDS`.
 
-`git sign-unpushed` also disables hooks for the rebase and each amend. It refuses a dirty tracked tree, a detached HEAD, a merge or rebase in progress, and merge commits in the range it would rewrite. If signing fails, it aborts the rebase and leaves the branch where it was.
+### Reset the state of one project
 
-### The pre-push hook
+The command deletes the saved sessions and databases of the current project. The project files stay.
 
-`core.hooksPath` points Git at `~/.config/git/hooks` for every repository. The `pre-push` hook there checks the commits each pushed ref adds. It accepts signature status `G` (good) and `U` (valid, key not marked trusted). Anything else blocks the push and names the commit. Branch deletions pass. When the check succeeds, the hook runs the repository's own `pre-push` hook.
+```bash
+# Destructive: deletes the workspace state of the current directory.
+rm -r ~/.local/state/omp-workspaces/"$(printf %s "$(pwd -P)" | sha256sum | cut -d' ' -f1)"
+```
 
-A global hooks path hides each repository's `.git/hooks`. The other client-side hook names in that directory are symlinks to `chain-hooks`, which runs the repository's hook of the same name. This keeps hooks such as the pre-commit gitleaks hook in this repository working.
+### Rotate the client token
 
-The gate is a check on your own mistakes, not an enforcement boundary:
+Setup refuses to replace a grant whose token hash differs from the token file. To rotate, delete `client.token` and `clients.json` in `~/.local/state/omp-workspace-gateway/`, then run `omp-workspace setup`. This flow comes from reading the launcher source and is untested. The running gateway re-reads `clients.json` while it serves.
 
-- `git push --no-verify` skips it.
-- A repository-local `core.hooksPath`, which the agent can set, overrides the global one.
-- It verifies against your host keyring. GitHub's "Verified" badge also needs the public key uploaded and a matching committer email. Enable "Require signed commits" on the branch for server-side enforcement.
-- `pre-commit install` may refuse while `core.hooksPath` is set. This is an expectation, not a tested result. Hooks that are already installed keep running through the chain.
+## Credential flow
 
-### Troubleshoot signing
-
-**Symptom**: `this repository's config can run programs (keys above)`
-
-**Cause**: the local config sets one of the guarded keys.
-
-**Fix**: run `git config --local --list`, remove the key, or set `GIT_SIGNING_TRUST_LOCAL_CONFIG=1` for a trusted repository.
-
-**Symptom**: `signing failed; the branch is unchanged`
-
-**Cause**: GnuPG could not sign, for example because the key is missing or pinentry has no terminal.
-
-**Fix**: run `gpg --list-secret-keys`, then sign a test string with `echo test | gpg --clearsign`. The command sets `GPG_TTY` when it runs in a terminal.
-
-**Symptom**: `merge commits in the range to rewrite would be flattened`
-
-**Cause**: a rebase would drop merge commits.
-
-**Fix**: sign those commits by hand or rewrite the branch as linear history first.
-
-**Symptom**: `git-check-signed not found`
-
-**Cause**: the scripts package is not stowed, so neither the PATH nor `~/bin/sh/git-check-signed` has the command.
-
-**Fix**: run `./scripts/bin/sh/dotfiles-stow`.
-
-Signing with your real key, including the pinentry prompt, is untested here. The scripts and hooks are covered by a test with a throwaway key.
-
-## Show agent state in Herdr
-
-Start `omp-workspace` in a [Herdr](https://herdr.dev/tui/) pane, and the launcher reports the session to Herdr as `omp-workspace` with the state idle, working or blocked. No setup is needed beyond the [host setup](#set-up-the-host). Outside Herdr, and in `omp-workspace shell`, the launcher reports nothing and starts the sandbox as before. The relay tests cover the launcher side. The display in Herdr is untested (see [Check the state in a live pane](#check-the-state-in-a-live-pane)).
-
-Herdr stays on the host. The sandbox gets no Herdr socket and no `HERDR_*` variables. It gets one write-only pipe, and the launcher relays the reports that arrive on it.
+The sandbox receives one secret: a client token for the host gateway. The provider credentials stay in the host's OMP profile. The broker holds them and serves the gateway. Per `omp auth-broker --help`, the broker is the credential vault, and its unit runs it with `--profile default`.
 
 ```mermaid
 sequenceDiagram
-    participant W as Isolated OMP
-    participant L as Launcher on the host
-    participant H as Herdr
-    W->>L: State report on the one-way pipe
-    alt Report names idle, working or blocked
-        L->>H: Report the state of this pane
-    else Report is malformed or names another state
-        L->>L: Drop the report
-    end
-    Note over L,H: A failing or slow Herdr call is ignored
-    W-->>L: Session ends
-    L->>H: Release the pane
+  participant S as Sandbox OMP
+  participant G as Gateway 127.0.0.1:14000
+  participant B as Broker 127.0.0.1:18765
+  participant P as Model provider
+  Note over B: Holds the credentials from omp login on the host
+  S->>G: Model request with the client token
+  G->>G: Match the token hash and the model grant
+  G->>B: Resolve provider credentials
+  G->>P: Forward the request
+  P-->>G: Response
+  G-->>S: Response
 ```
 
-### Relay activation and reported states
-
-The launcher turns the relay on when `HERDR_ENV` is `1`, `HERDR_PANE_ID` is a plain pane id such as `w1:p2`, and `HERDR_BIN_PATH` is an absolute path to an executable file. When all three hold, the launcher does the following:
-
-- It adds the [`herdr-state.ts`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/extensions/herdr-state.ts) extension to the OMP command line with an explicit `-e`. `--no-extensions` stays on, so OMP loads nothing else.
-- It opens a pipe, gives the sandbox the write end as file descriptor 3 and sets `OMP_WORKSPACE_HERDR_FD=3`. It still closes every other descriptor above stderr.
-- It stays running as the parent of the sandbox instead of replacing itself with it. It ignores SIGINT, SIGQUIT and SIGTSTP, forwards SIGTERM and SIGHUP to the sandbox, and returns the sandbox's exit status.
-
-The extension reports for the main agent only. Subagents never report.
-
-| OMP event | Reported state |
-| --- | --- |
-| Session start | `idle` |
-| Agent start, turn start | `working` |
-| Agent end | `idle`, after a 250 ms delay that a new turn cancels |
-| `ask` tool call, tool approval request | `blocked` until the call returns or the approval resolves |
-
-The launcher checks every line before it calls Herdr. It accepts a JSON object whose `state` is `idle`, `working` or `blocked`. An optional `message` must be a string. The launcher replaces non-printing characters in the message and cuts it to 120 characters. It drops lines over 1,024 bytes and everything else that fails these checks. When several reports arrive together, it sends only the newest.
-
-Each call carries the fixed source and agent name `omp-workspace` and the pane id from the host environment. When the sandbox exits, the launcher releases the pane.
-
-### Check the state in a live pane
-
-The [relay tests](#verify-and-recover-project-work) use a fake `herdr`. The steps below have not run in a live Herdr pane, and no test has loaded the extension in OMP.
-
-1. In a Herdr pane, start the workspace:
-
-   ```bash
-   cd <project>
-   omp-workspace
-   ```
-
-2. From another Herdr pane, list the agents:
-
-   ```bash
-   herdr agent list
-   ```
-
-   Expect an agent named `omp-workspace` in the state idle.
-3. Send a prompt in the workspace. Expect `working` in the list while OMP works, and `idle` after the turn ends. Expect `blocked` while an `ask` question waits for you.
-4. Quit OMP. Expect the agent to leave the list.
-
-### Limits
-
-The statements about Herdr below follow its guide [Add Herdr support to your agent](https://herdr.dev/tui/docs/add-herdr-support/) for Herdr 0.9.5.
-
-- The launcher reports no resume command, because Herdr would run it in the pane on the host, outside the sandbox. Herdr therefore does not restore the session after a Herdr server restart.
-- The sandboxed agent controls the state and message of its own pane. It cannot address another pane or change the agent name.
-- A launcher stopped with SIGKILL cannot release the pane. Herdr clears the entry when the pane returns to an idle shell prompt, usually within seconds.
-- Herdr failures never reach the workspace. Each Herdr call has a 2 second timeout, and the launcher ignores its errors. A broken Herdr shows as a missing agent.
-- The native Herdr OMP integration (`herdr integration install omp`) does not apply here. The sandbox loads no discovered extensions and cannot see `~/.omp`.
-- Completion alerts depend on Herdr acting on the reported state. Inside the sandbox, `PI_NO_DESKTOP_NOTIFY=1` is set, and the `PI_CONFIG_FILES` setting that [`herdr-notifications.sh`](https://github.com/ppalazon/dotfiles/blob/HEAD/base/.bash.d/herdr-notifications.sh) exports in host shells inside a Herdr pane is not passed in. Whether Herdr alerts for this source is untested.
-
-### Troubleshoot Herdr state
-
-**Symptom**: `herdr agent list` shows no `omp-workspace` agent for a running session.
-
-**Cause**: the relay is off, or no report reaches the launcher. The relay is off for `omp-workspace shell`, for a launch outside a Herdr pane, for an invalid `HERDR_PANE_ID` and for an unusable `HERDR_BIN_PATH`. A failure to load the extension is an untested cause.
-
-**Fix**: in the pane where you started the workspace, run the commands below before you launch again. Expect `1`, a pane id and an absolute path, then `executable`.
-
-```bash
-printf '%s\n' "$HERDR_ENV" "$HERDR_PANE_ID" "$HERDR_BIN_PATH"
-test -x "$HERDR_BIN_PATH" && echo executable
-```
-
-**Symptom**: The `omp-workspace` agent stays in the list after OMP exited.
-
-**Cause**: the launcher ended before it could release the pane, for example after SIGKILL.
-
-**Fix**: wait a few seconds. Herdr clears the entry when the pane returns to a shell prompt. This recovery is untested.
-
-## Credential handoff
-
-The two [user units](https://github.com/ppalazon/dotfiles/tree/HEAD/systemd/.config/systemd/user/) keep the provider vault and broker bearer on the host. A workspace receives only the scoped client bearer in its environment.
-
-```mermaid
-sequenceDiagram
-    participant W as Isolated OMP
-    participant G as Host gateway :14000
-    participant B as Host broker :18765
-    participant P as Model provider
-    G->>B: Authenticate with host broker bearer
-    B-->>G: Credential snapshot, refresh tokens withheld
-    W->>G: Request with scoped client bearer
-    alt Authorized model and available credentials
-        G->>P: Provider request with host credentials
-        P-->>G: Model response
-        G-->>W: Response, no provider credentials
-    else Model denied or gateway unavailable
-        G--xW: Fail, no local-credential fallback
-    end
-```
-
-The scoped client grant admits only the models in [Choose a model](#choose-a-model). The host gateway supplies provider credentials; the workspace uses its scoped bearer for both providers.
-
-The bearer cannot call gateway `/v1/usage` or `/v1/credentials/check`, or request a model outside its grant. It can spend either authorized model's quota and is readable by workspace processes. Keep `client.token` private; never paste it into prompts or logs. See the [OMP broker/gateway contract](https://github.com/can1357/oh-my-pi/blob/main/docs/auth-broker-gateway.md).
-
-## Protected and unprotected access
-
-Bubblewrap mounts the selected project read/write at its canonical absolute path. It exposes `/usr` read-only, synthetic `/dev`, isolated `/proc`, fresh `/tmp` and `/run`, minimal account files, resolved DNS/TLS runtime files, curated configuration and this workspace's state-home.
-
-The host home, OMP credential store, SSH keys, other projects, host process table and inherited descriptors above stderr are absent. The one exception is the write-only report pipe that [Show agent state in Herdr](#show-agent-state-in-herdr) describes, and it exists only in a Herdr pane. The launcher builds a fresh environment without host API keys, proxies, SSH agents, display or D-Bus variables. The dotfiles repository's private subtree is masked empty and read-only when the repository itself is selected.
-
-Internet access deliberately shares the host network namespace. Host and LAN services remain reachable; network exfiltration is possible. Filesystem isolation cannot prevent network-mediated access to a service that exposes host files or actions.
-
-Share trusted project trees only. Project `.env` files and Git history are model-readable. Hardlinks to private files and host control sockets already inside a project remain shared capabilities. Use a sanitized checkout for secret-bearing projects.
-
-Namespaces do not protect against kernel vulnerabilities, resource exhaustion or malicious terminal output. Stdin/stdout/stderr remain connected for interaction. OMP flags cannot add host mounts, but explicit flags can change assistant behavior within the mounted boundary.
-
-The launcher rejects broad or sensitive selections, external Git metadata and linked worktrees. It has no unsandboxed fallback. Selecting a project through a symlink shares its canonical path and state; moving the project to another path selects different state.
-
-## Configuration and persistent state
-
-| Where (repository → host) | What | Why | Breaks if |
-| --- | --- | --- | --- |
-| `scripts/bin/py/omp-workspace` → `~/bin/py/omp-workspace` | Setup, path guards, the common shell/OMP sandbox builder and the Herdr state relay. | The whole assistant and its children share one OS boundary. | Running plain `omp` bypasses isolation; missing Bubblewrap or namespaces stops launch. |
-| `tui/.config/omp-workspace/` → `~/.config/omp-workspace/` | Read-only config overlay, native provider overrides, rules, agents, commands and the curated skill catalog. | Stow's real target is mounted at `/opt/omp-workspace`, avoiding dangling host symlinks. | Missing curated files, including `agents/` and `extensions/`, prevent launch; an extra OMP overlay can override behavior. |
-| `tui/.config/omp-workspace/extensions/herdr-state.ts` → `~/.config/omp-workspace/extensions/herdr-state.ts` | Extension that writes the main agent's state to the report pipe. The launcher loads it with `-e` only in a Herdr pane. | Herdr sees the state without a socket in the sandbox. | A missing file inside an existing `extensions/` directory is untested. |
-| `systemd/.config/systemd/user/omp-workspace-{broker,gateway}.service` → `~/.config/systemd/user/` | Default-profile host services on dedicated loopback ports. | Provider credentials stay outside workspace mounts. | Login failure, occupied ports or inactive units prevent model requests. |
-| Launcher-generated `~/.local/state/omp-workspace-gateway/` (not in Git) | Mode-0700 directory; mode-0600 `client.token` and `clients.json`. | The digest grant can change without token rotation. | Symlinked components, malformed tokens or unrelated grants cause setup to refuse. |
-| Launcher-generated `~/.local/state/omp-workspaces/<sha256-of-canonical-path>/home` (not in Git) | Per-project state mounted at `/home/omp`, including `.omp`, sessions, caches and extracted native addons. | State persists without mounting the host OMP store or another workspace. | Deleting it loses sessions and caches; changing the project path selects another state-home. |
-| `scripts/bin/sh/git-check-signed`, `scripts/bin/sh/git-sign-unpushed` → `~/bin/sh/` | The `git check-signed` and `git sign-unpushed` host subcommands. | Verify and add signatures that the sandbox cannot make. | Without `~/bin/sh` on PATH, Git cannot find the subcommands; the hook falls back to `~/bin/sh/git-check-signed`. |
-| `editors/.config/git/hooks/` → `~/.config/git/hooks/` | The `pre-push` signature gate, the `chain-hooks` shim and symlinks to it for nine other hook names. | A global hooks path hides repository hooks, and the shim runs them again. | Removing `chain-hooks` stops repository hooks such as pre-commit; a repository-local `core.hooksPath` bypasses the gate. |
-| `editors/.config/git/config` → `~/.config/git/config` | Sets `core.hooksPath = ~/.config/git/hooks`. | Applies the gate to every repository on the host. | Removing the line disables the gate and the shim for all repositories. |
-| `editors/.config/lazygit/config.yml` → `~/.config/lazygit/config.yml` | Custom commands `x` and `X` in the Commits tab, plus the `delta` diff renderer. | Run the signing commands without leaving lazygit. | Without `~/bin/sh` on lazygit's PATH, Git cannot find the subcommands. |
-
-Runtime settings writes affect the dedicated `.omp/agent/config.yml`; the explicit curated overlay stays authoritative unless the operator supplies another overlay or runtime flag. Browser/computer integration, shared LSP, project skill/MCP loading, memory, autolearn and auto-updates are disabled. System or project-local toolchains remain available; home-based toolchains do not.
-
-The workspace disables OMP's first-run setup wizard because host setup supplies the model gateway. Interactive sessions retain the `ask` tool; headless launches omit it because OMP requires a form UI.
-
-To change a default or helper model, edit its `modelRoles` selector in [config.yml](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/config.yml). The selected model must also be enabled and granted.
-
-To add or remove a selectable model, keep `enabledModels` in that file and `MODEL_IDS` in the [launcher](https://github.com/ppalazon/dotfiles/blob/HEAD/scripts/bin/py/omp-workspace) aligned. Maintain a gateway override for each allowed provider in [models.yml](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/models.yml), and update any role that names a removed model.
-
-Rerun `omp-workspace setup` on the host to update the grant without rotating its token. Gateway client limits reload within ten seconds. Every configured model must be advertised before setup or normal startup succeeds. There is no automatic provider fallback.
-
-### Skill provenance
-
-Skills are snapshots copied into [the curated skills directory](https://github.com/ppalazon/dotfiles/tree/HEAD/tui/.config/omp-workspace/skills/), including referenced support files. Most come from `$HOME/.agents/skills`; the technical-writer collection comes from its upstream repository. The host skills directory is not mounted. The recorded folder hashes below identify installed snapshots, not upstream release commits. No folder hash is recorded for the other vendored skills.
-
-| Skill | Installed folder hash | Included files |
-| --- | --- | --- |
-| `diagnosing-bugs` | `5fdd6cc53385395441910b026c72d71768e993d4` | `SKILL.md`, `scripts/hitl-loop.template.sh` |
-| `tdd` | `667dbdd00c09d0e2189e082986e6a4d61a67c2a6` | `SKILL.md`, `tests.md`, `mocking.md` |
-| `codebase-design` | `4cbe1c131e1ea54109cb1e4e5f3c505810db6606` | `SKILL.md`, `DEEPENING.md`, `DESIGN-IT-TWICE.md` |
-| `frontend-design` | `d79e2a5bb4df4a386c2adcdd9ab8709bba28c3f6` | `SKILL.md`, Apache-2.0 `LICENSE.txt` |
-
-The Matt Pocock-derived playbooks use [mattpocock/skills](https://github.com/mattpocock/skills), whose [MIT license](https://raw.githubusercontent.com/mattpocock/skills/main/LICENSE) is included as `MATT-POCOCK-LICENSE`. The frontend and humanizer skills include their own license files. `oss-publish` is copied from the installed skills; an upstream revision is not recorded for it.
-
-The technical-writer collection is copied from [riekelt/technical-writer](https://github.com/riekelt/technical-writer) version 1.9.0, commit `d6c17be81adad54ee9b0fc90af54e3817846011d`, under its MIT license, saved as `RIEKELT-TECHNICAL-WRITER-LICENSE`. It supplies the eleven writing skills, the `agents/` and the two documentation commands.
-
-Updates are explicit repository edits, never startup downloads. Keep `skills.includeSkills` and the vendored directories aligned, then rerun the repository's Stow script. Tool-specific `agents/openai.yaml` and unrelated skills are omitted.
-
-## Recover a failed launch
-
-### Gateway does not advertise the selected model
-
-The error names the missing models and their provider login commands. These interactive host-login branches are untested. Run only the command for the provider named in the error:
-
-| Missing provider | Host login command |
-| --- | --- |
-| Anthropic | `/usr/bin/omp login anthropic` |
-| OpenAI Codex | `/usr/bin/omp login openai-codex` |
-
-After login, rerun `omp-workspace setup` on the host. Never solve a missing login by mounting `agent.db` or forwarding provider credentials.
-
-### Gateway unavailable or client rejected
-
-Inspect only the owned services:
-
-```bash
-systemctl --user status omp-workspace-broker omp-workspace-gateway
-journalctl --user -u omp-workspace-broker -u omp-workspace-gateway -n 50
-```
-
-Restart the gateway after diagnosing its failure:
-
-```bash
-systemctl --user start omp-workspace-gateway.service
-omp-workspace setup
-```
-
-If a dedicated port is occupied by another listener, resolve the conflict manually. The launcher never kills that listener or rotates a token implicitly. Port-conflict recovery is an untested manual branch.
-
-Stop both owned units when finished with all workspaces:
-
-```bash
-systemctl --user stop omp-workspace-gateway.service omp-workspace-broker.service
-```
-
-Stopping services preserves their state; the next normal launch starts them again. A gateway outage must fail model calls instead of using local credentials.
-
-### External Git metadata or blocked dependencies
-
-Use a self-contained clone for linked worktrees or repositories whose Git/common directory lives outside the selected directory. Launch from the project root rather than a nested directory whose Git metadata sits above it.
-
-Use project-local or system dependencies when an external symlink or home toolchain is unavailable. Do not mount more of the home directory to make a command work. This dependency-replacement branch is untested because each project has its own toolchain.
-
-### Namespace failure or missing configuration
-
-A namespace failure is fatal. Repair host user-namespace/Bubblewrap support, then rerun the boundary tests below. Never substitute plain `omp` as a protected fallback. Host namespace recovery is an untested manual branch; the failure behavior is covered by the tests.
-
-For missing configuration, rerun the repository's Stow script. Inspect conflicting generated state files manually; setup refuses symlinked state and unrelated grants rather than overwriting them.
-
-## Verify and recover project work
-
-Run the actual boundary tests after upgrading OMP or Bubblewrap:
-
-```bash
-cd ~/dotfiles
-bash tests/omp-workspace.sh
-```
-
-The tests use disposable sentinels. They cover positive project work, failed external reads through shell/Python/OMP, environment/descriptor isolation, process isolation, read-only mounts, persistence, path guards, private masking and fatal sandbox failures.
-
-Run the signing tests with the same discipline:
-
-```bash
-bash tests/git-signing.sh
-```
-
-They use a throwaway GnuPG key and local bare remotes. They cover listing and signing unpushed commits while pushed hashes, authors, subjects and trees stay unchanged, the refusals, a failed signing restoring the branch, a repository-local `gpg.program` that never runs, the pre-push gate, and the pass-through to a repository's own hooks.
-
-Run the Herdr relay tests from the same directory. They need no Bubblewrap:
-
-```bash
-bash tests/omp-workspace-reporter.sh
-```
-
-They replace `herdr` with a logging script and the sandbox with a plain child process. They cover the pane and agent name on every call, report order and the absence of a resume command. They also cover dropped and cleaned input, the release on exit, preserved exit codes, descriptor and signal handling, and the checks that turn the relay on. They do not load the extension in OMP or pass the pipe through Bubblewrap.
-
-Inspect a project's deterministic troubleshooting shell without starting the gateway or needing login:
-
-```bash
-cd <project>
-omp-workspace shell
-```
-
-A successful task still needs its own observable acceptance check. `/verify` reports relevant checks; it does not prove every security property or restore files.
-
-Review Git changes yourself before committing. Restore tracked changes only after reviewing the diff, and keep backups for valuable data. Sessions, `/new` and `/handoff` do not restore untracked or deleted project files. After a rewrite, `git sign-unpushed` prints the previous tip for `git reset --hard`. To roll back the workflow installation, stop the owned services and restore the repository files through a human-reviewed Git change, then rerun Stow; saved state remains until you explicitly remove it.
-
-For native behavior, consult OMP's [configuration discovery](https://github.com/can1357/oh-my-pi/blob/main/docs/config-usage.md), [model configuration](https://github.com/can1357/oh-my-pi/blob/main/docs/models.md), [skills](https://github.com/can1357/oh-my-pi/blob/main/docs/skills.md), [slash commands](https://github.com/can1357/oh-my-pi/blob/main/docs/slash-command-internals.md), [keybindings](https://github.com/can1357/oh-my-pi/blob/main/docs/keybindings.md) and [approval limitations](https://github.com/can1357/oh-my-pi/blob/main/docs/approval-mode.md).
+[`~/.config/omp-workspace/models.yml`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/models.yml) points the `anthropic` and `openai-codex` providers at the gateway and names `OMP_WORKSPACE_GATEWAY_TOKEN` as their key. The launcher reads the token from the host and sets that variable in the sandbox only.
+
+| Secret | Location | Reader |
+|---|---|---|
+| Provider credentials | The host OMP profile, filled by `omp login` | The broker service, which serves the gateway |
+| Client token | `~/.local/state/omp-workspace-gateway/client.token`, mode 0600, 64 hex characters | The launcher on the host, and the sandbox through its environment |
+| Token hash and model grant | `~/.local/state/omp-workspace-gateway/clients.json` | The gateway service, and `omp-workspace setup` on the host |
+
+The gateway keeps only the SHA-256 of the client token. Per `omp auth-gateway --help`, the gateway limits each client token to its own models, so the sandbox's token reaches the models in `MODEL_IDS` and no others.
+
+The exchange between gateway and broker belongs to OMP. The diagram shows the roles that `omp auth-gateway --help` describes: a forward proxy backed by the broker.
+
+The two user services are [`~/.config/systemd/user/omp-workspace-broker.service`](https://github.com/ppalazon/dotfiles/blob/HEAD/systemd/.config/systemd/user/omp-workspace-broker.service) and [`~/.config/systemd/user/omp-workspace-gateway.service`](https://github.com/ppalazon/dotfiles/blob/HEAD/systemd/.config/systemd/user/omp-workspace-gateway.service). The gateway requires the broker. Both bind to `127.0.0.1`, run with `UMask=0077`, and unset the OMP profile, configuration, and broker variables. The units have no `[Install]` section, so nothing starts them at login. The launcher starts them on demand and never stops them.
+
+Two facts limit this protection:
+
+- The sandbox shares the host network, so it can reach both ports. From inside a workspace on 2026-12-16, `curl` without a token got 200 from the gateway's `/healthz` and the broker's `/v1/healthz`, and 401 from `/v1/models` on both services. The launcher never passes the broker token to the sandbox.
+- Everything in the sandbox can use the client token. A hostile command can spend your quota on the granted models.
+
+## Setup and launch errors
+
+| Message | Cause | Fix |
+|---|---|---|
+| `Missing setup; run omp-workspace setup on the host first.` | No `client.token`. | Run `omp-workspace setup` on the host. |
+| `Gateway does not advertise <models>; run /usr/bin/omp login <provider> outside the sandbox, then repeat setup.` | The gateway catalog still lacks the model after 10 seconds. The launcher's message points to a missing host login for that provider. | Run the login on the host, then repeat setup. |
+| `Port <port> is occupied by another listener` | Another process holds 14000 or 18765 while the service is stopped. | Stop that process yourself. The launcher never kills it. |
+| `Unsafe token permissions; run chmod 600 <path>` | The token file mode is not 0600. | Run the `chmod` it prints. |
+| `Conflicting clients.json; setup will not overwrite unrelated grants.` | The file holds more than the `workspace` grant, or a hash that differs from the token. | Inspect the file. For a rotation, follow [Rotate the client token](#rotate-the-client-token). |
+| `Unsafe workspace selection; cd into one self-contained project, ...` | The directory matches a refused project. | Change into a self-contained clone. |
+| `External Git metadata is unsupported; ...` | The Git directory lies outside the project: a linked worktree, a subdirectory of a repository, or a separate Git directory. | Use a self-contained clone. |
+
+## Value and costs of the isolation
+
+With approval prompts off, the sandbox limits what a model-written command can damage. [`tests/omp-workspace.sh`](https://github.com/ppalazon/dotfiles/blob/HEAD/tests/omp-workspace.sh) checks these limits with real Bubblewrap runs on throwaway directories:
+
+- Files outside the project stay unreadable, even through symlinks.
+- Host environment variables, SSH sockets, host PIDs, and the host `~/.ssh` are not visible in the sandbox.
+- The system and configuration mounts stay read-only.
+- One project's state is invisible to another.
+- The launcher refuses unsafe project paths and Git metadata outside the project.
+- The `_private/` mask stays empty and read-only.
+
+What the isolation gives:
+
+- A command can write to one project directory and one state directory. Everything else it can reach is read-only or discarded on exit.
+- Provider credentials never enter the sandbox. A leak of the client token exposes two models for as long as the grant exists. [Rotate the client token](#rotate-the-client-token) describes the replacement, which is untested.
+- One login on the host serves every project. A project needs no key setup.
+- Every workspace loads the same rules, skills, and commands from this repository, and each project keeps its own sessions.
+
+What it costs and where it stops:
+
+- The network is open. The sandbox can fetch from any host and send project contents to any host, and the `web_search` tool is on. By judgment, this is the largest remaining exposure.
+- The project directory is writable, including `.git`. `RULES.md` asks the model not to force-push, and not to rewrite history without approval, but the sandbox does not stop a local rewrite.
+- The host's SSH agent, GPG agent, and Git configuration are not mounted. The model cannot push over SSH or sign commits from inside.
+- Beyond the project, the state, and the mounts listed above, the sandbox has only the host's `/usr` tools and the mise tools. A missing mise tool needs `mise install` on the host, because the data directory is read-only.
+- The broker and gateway keep running on loopback after the last workspace closes.
+- Granting a model means editing the launcher and `config.yml`, with no check between them ([steps](#grant-another-model)).
+
+Running `omp` directly on the host is the alternative. It runs with your full user rights and your credentials. Its approval prompts depend on your host settings, which this page does not describe.
+
+## Reference
+
+| File after stow | Role |
+|---|---|
+| [`~/bin/py/omp-workspace`](https://github.com/ppalazon/dotfiles/blob/HEAD/scripts/bin/py/omp-workspace) | Launcher: setup, sandbox, gateway start, Herdr relay. |
+| [`~/.config/omp-workspace/config.yml`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/config.yml) | OMP settings, model roles, skill list. |
+| [`~/.config/omp-workspace/models.yml`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/models.yml) | Provider endpoints and the token variable. |
+| [`~/.config/omp-workspace/RULES.md`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/RULES.md) | Instructions the model loads. |
+| [`~/.config/omp-workspace/skills/`](https://github.com/ppalazon/dotfiles/tree/HEAD/tui/.config/omp-workspace/skills) | Curated skills. |
+| [`~/.config/omp-workspace/commands/`](https://github.com/ppalazon/dotfiles/tree/HEAD/tui/.config/omp-workspace/commands) | Slash commands. |
+| [`~/.config/omp-workspace/agents/`](https://github.com/ppalazon/dotfiles/tree/HEAD/tui/.config/omp-workspace/agents) | Subagent definitions. |
+| [`~/.config/omp-workspace/extensions/herdr-state.ts`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/extensions/herdr-state.ts) | Herdr state reporter. |
+| [`~/.config/herdr/omp-notifications.yml`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/herdr/omp-notifications.yml) | Completion notification setting for host `omp`. |
+| [`~/.bash.d/herdr-notifications.sh`](https://github.com/ppalazon/dotfiles/blob/HEAD/base/.bash.d/herdr-notifications.sh) | Adds the Herdr notification setting to host `omp` in Herdr panes. |
+| [`~/.config/systemd/user/omp-workspace-broker.service`](https://github.com/ppalazon/dotfiles/blob/HEAD/systemd/.config/systemd/user/omp-workspace-broker.service) | Credential broker. |
+| [`~/.config/systemd/user/omp-workspace-gateway.service`](https://github.com/ppalazon/dotfiles/blob/HEAD/systemd/.config/systemd/user/omp-workspace-gateway.service) | Scoped model gateway. |
+| [`tests/omp-workspace.sh`](https://github.com/ppalazon/dotfiles/blob/HEAD/tests/omp-workspace.sh) | Isolation test with real Bubblewrap. |
+| [`tests/omp-workspace-reporter.sh`](https://github.com/ppalazon/dotfiles/blob/HEAD/tests/omp-workspace-reporter.sh) | Herdr relay test without Bubblewrap. |
+
+State on the host:
+
+| Path | Content |
+|---|---|
+| `~/.local/state/omp-workspace-gateway/` | `client.token` and `clients.json`. |
+| `~/.local/state/omp-workspaces/<sha256 of project path>/` | One workspace: the `home` directory, plus the generated `passwd` and `group`. |
