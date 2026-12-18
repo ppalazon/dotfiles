@@ -1,6 +1,6 @@
 # Work on one project with OMP
 
-Run `omp-workspace` inside a project directory to start OMP in a sandbox that sees one project and a read-only system. The sandbox holds no provider credentials. It reaches the models through a gateway that runs on the host.
+Run `omp-workspace` inside a project directory to start OMP in a sandbox that sees one project and a read-only system, plus your Git configuration and gpg-agent socket, mounted read-only. The sandbox holds no provider credentials. It reaches the models through a gateway that runs on the host.
 
 ```bash
 cd <project>
@@ -11,7 +11,7 @@ The launcher is [`~/bin/py/omp-workspace`](https://github.com/ppalazon/dotfiles/
 
 ## Prerequisites and first run
 
-The launcher needs `omp`, `bwrap`, `curl`, `systemctl`, and `python3` in `/usr/bin`. It stops with a message when one is missing. Run `./scripts/bin/sh/dotfiles-stow` first. It links the configuration and the two user services into `$HOME`.
+The launcher needs `omp`, `bwrap`, `curl`, `systemctl`, and `python3` in `/usr/bin`. It stops with a message when one is missing. Run `./scripts/bin/sh/dotfiles-stow` first. It links the configuration and the user services into `$HOME`.
 
 1. Log in to each provider on the host, outside any workspace:
 
@@ -45,7 +45,11 @@ flowchart TD
   B -->|pass| C["Start the gateway service"]
   C --> D{"Gateway lists both models?"}
   D -->|no| X
-  D -->|yes| E["Bubblewrap sandbox"]
+  D -->|yes| G{"OMP_WORKSPACE_APPA=1?"}
+  G -->|no| E["Bubblewrap sandbox"]
+  G -->|yes| H["Start the OpenAPPA runtime"]
+  H -->|answers| E
+  H -->|fails| X
   E --> F["omp with the curated configuration"]
 ```
 
@@ -62,14 +66,24 @@ flowchart TD
 | `/opt/omp-workspace` | read-only | The curated configuration directory. |
 | `/home/omp/.omp/agent/{models.yml,RULES.md,agents,commands,skills}` | read-only | Five entries bound from the curated directory. The rest of `/home/omp` is the writable state. |
 | mise data directory | read-only | Mounted at its host path when it exists. Its shims lead `PATH`, and mise never installs tools. |
+| `~/.gitconfig`, `~/.config/git/config`, `~/.config/git/identities.conf` | read-only | Each file is mounted at the same path under `/home/omp` when it exists on the host. See [Git configuration and gpg-agent socket](#git-configuration-and-gpg-agent-socket). |
+| gpg-agent extra socket | read-only | Mounted at `/home/omp/.gnupg/S.gpg-agent` when the host agent has one. The mount is read-only, but the agent still signs for the sandbox. See [Git configuration and gpg-agent socket](#git-configuration-and-gpg-agent-socket). |
 | Processes | isolated | Own PID namespace, all capabilities dropped, nested user namespaces disabled, and the sandbox ends with the launcher. |
 | Network | shared with the host | The sandbox uses the host network namespace. |
 
-Run from inside a workspace on 2026-12-16, `mount` showed these mounts and `grep CapEff /proc/self/status` showed an empty capability set (`CapEff: 0000000000000000`).
+Run from inside a workspace on 2026-12-16, `mount` showed the `/home/omp`, `/opt/omp-workspace`, and `.omp/agent` mounts, and `grep CapEff /proc/self/status` showed an empty capability set (`CapEff: 0000000000000000`). The Git configuration, agent socket, and guard rows come from reading the launcher. No running workspace showed them.
 
 The state directory is `~/.local/state/omp-workspaces/<sha256 of the project path>/home`. A project at another path gets another state, with its own OMP sessions and databases.
 
-The environment is an allow-list. The sandbox sets `HOME`, `PATH`, `SHELL`, `TMPDIR`, `LANG`, and seven OMP and telemetry variables. It also sets the `MISE_*` variables when the mise data directory exists, `OMP_WORKSPACE_GATEWAY_TOKEN` when the token file exists ([Credential flow](#credential-flow)), and `OMP_WORKSPACE_HERDR_FD` when the launcher reports to Herdr ([Herdr status reports](#herdr-status-reports)). It copies only `TERM`, `COLORTERM`, and `TZ` from the host. Provider API keys, `SSH_AUTH_SOCK`, proxy settings, `DISPLAY`, and the D-Bus address never enter.
+The environment is an allow-list. The sandbox always sets `HOME`, `PATH`, `SHELL`, `TMPDIR`, `LANG`, and seven OMP and telemetry variables. It sets these only when their condition holds:
+
+- The `MISE_*` variables, when the mise data directory exists.
+- `OMP_WORKSPACE_GATEWAY_TOKEN`, when the token file exists ([Credential flow](#credential-flow)).
+- `OMP_WORKSPACE_HERDR_FD`, when the launcher reports to Herdr ([Herdr status reports](#herdr-status-reports)).
+- `GNUPGHOME`, when the launcher mounts the agent socket.
+- `OMP_WORKSPACE_APPA_URL`, when the guard is on ([OpenAPPA guard](#openappa-guard)).
+
+It copies only `TERM`, `COLORTERM`, and `TZ` from the host. Provider API keys, `SSH_AUTH_SOCK`, proxy settings, `DISPLAY`, and the D-Bus address never enter.
 
 ### OMP settings
 
@@ -102,6 +116,82 @@ In the default mode (not `shell`) and inside a Herdr pane, the launcher stays al
 
 The completion setting in [`~/.config/herdr/omp-notifications.yml`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/herdr/omp-notifications.yml) applies to host `omp`, not to the workspace. [`~/.bash.d/herdr-notifications.sh`](https://github.com/ppalazon/dotfiles/blob/HEAD/base/.bash.d/herdr-notifications.sh) adds the file to `PI_CONFIG_FILES` in Herdr panes. The sandbox passes no `PI_CONFIG_FILES` and sets `PI_NO_DESKTOP_NOTIFY=1`. The file's comment says Herdr already notifies on completion through its own OMP integration.
 
+### Git configuration and gpg-agent socket
+
+The launcher mounts the host's global Git configuration and the host gpg-agent's extra socket read-only. It does not mount `~/.gnupg`, a keyring, or an SSH key, and it never starts the agent or reads a key.
+
+**Git configuration.** The launcher looks for `~/.gitconfig`, `~/.config/git/config`, and `~/.config/git/identities.conf`. It mounts each file that exists at the same path under `/home/omp` and resolves the stow symlink first. It stops with `Unsafe Git configuration` when a file is not a regular file owned by you. It stops with `Conflicting workspace mount target` when the workspace state already holds a non-empty file at that path.
+
+The mount covers only those three files. [`~/.config/git/config`](https://github.com/ppalazon/dotfiles/blob/HEAD/editors/.config/git/config) sets `core.hooksPath` and `core.excludesfile` to paths under `~/.config/git/`, which the sandbox does not mount. Inside the workspace the global hooks and the global ignore file are therefore absent, including the global `pre-push` hook that rejects unsigned commits. The hooks directory's own `chain-hooks` comment says `core.hooksPath` hides each repository's own `.git/hooks`, so a repository's own hooks do not run in the workspace either. This page infers that from the comment and did not run a hook in the workspace. The same file sets `user.useConfigOnly`, so Git refuses to commit in a repository that has no `user.name` and `user.email` of its own, unless the mounted configuration supplies them.
+
+**gpg-agent extra socket.** The launcher asks the host `gpgconf --list-dirs agent-extra-socket` for the socket path, with `HOME` set to your host home and `GNUPGHOME` passed through when you set it. It mounts the socket at `/home/omp/.gnupg/S.gpg-agent` and sets `GNUPGHOME=/home/omp/.gnupg` in the sandbox. The [GnuPG manual](https://www.gnupg.org/documentation/manuals/gnupg/Agent-Options.html) describes the extra socket as the way to forward the agent to a remote machine, where `gpg` can use the private keys to decrypt or sign "without exposing the private keys to the remote machine". The sandbox plays the role of that remote machine.
+
+| Condition | Result |
+|---|---|
+| `/usr/bin/gpgconf` is missing, or `gpgconf` fails or reports no absolute path | Warning on stderr. The launcher starts without the socket. |
+| The socket does not exist | Warning on stderr that says to start the agent on the host. The launcher starts without the socket. |
+| The path is not a socket, or another user owns it | The launcher stops with `Unsafe gpg-agent socket`. |
+
+The mount is read-only, but a read-only mount does not limit what the agent accepts. Any command in the sandbox can ask the agent to sign, and the agent signs with the keys it holds, including a key whose passphrase it has cached. This page does not describe which keys the host agent offers on the extra socket. The sandbox has no public keyring, and nothing tests that a commit signs from inside a launched workspace. The launcher code builds the mount when the socket exists and starts without it when the socket is absent. That is the only behavior this page describes.
+
+### OpenAPPA guard
+
+The guard is an optional policy layer on tool calls. [OpenAPPA](https://www.openappa.com/) runs as a host service, and an OMP extension in the sandbox sends it every tool call and result. The policy gates flows, not tools: reading web text lowers the session's trust, and publishing needs a trusted session. The guard is off by default. Turn it on for one run with an environment variable. It has no effect in `shell` mode. This page describes OpenAPPA 0.49.0, the version `appa --version` reports on 2026-12-17.
+
+```bash
+OMP_WORKSPACE_APPA=1 omp-workspace
+```
+
+The guard needs `/usr/bin/appa` on the host. The launcher starts `omp-workspace-appa.service` ([`~/.config/systemd/user/omp-workspace-appa.service`](https://github.com/ppalazon/dotfiles/blob/HEAD/systemd/.config/systemd/user/omp-workspace-appa.service)), which runs `appa runtime` on `127.0.0.1:18787` with [`~/.config/omp-workspace/appa.toml`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/appa.toml). It waits up to 10 seconds for `/health` to answer `ok`, then adds `-e /opt/omp-workspace/extensions/appa-guard.ts` to the `omp` arguments and sets `OMP_WORKSPACE_APPA_URL` in the sandbox. Like the gateway, the unit has no `[Install]` section, and the launcher never stops it.
+
+```mermaid
+sequenceDiagram
+  participant M as Model
+  participant X as Guard extension (sandbox)
+  participant R as OpenAPPA runtime (host)
+  M->>X: Tool call
+  X->>R: Call and session trust
+  alt Policy allows it
+    R-->>X: Allow
+    X-->>M: Run the tool
+    M->>X: Tool result
+    X->>R: Result
+    R-->>X: Nothing, or replacement text
+  else Policy denies it
+    R-->>X: Deny with a reason
+    X-->>M: Block the call with the reason
+  end
+```
+
+**Policy.** `appa.toml` declares each tool the launcher can enable, and the policy comment says a tool it does not declare is refused before it runs. Three groups matter:
+
+| Group | Commands | Effect |
+|---|---|---|
+| Publishing | `git push`, `git -* push`, and `gh` with `pr`, `issue`, `release`, `api`, `repo`, or `gist` (8 patterns) | Runs only in a trusted session. |
+| Web text | `curl`, `wget`, and the `web_search` tool | The session becomes `suspicious` after the call. |
+| Everything else | Other shell commands and the local tools | The session keeps its label. |
+
+A session that read web text cannot publish. The policy comment says to start a fresh session to publish. Subagents share the trust of the session that started them. The scenarios in [`tests/appa/`](https://github.com/ppalazon/dotfiles/tree/HEAD/tests/appa) record these outcomes: `git push` in a clean session is allowed. After `curl`, `git push` and `gh pr create` are denied. After `web_search`, `git -C . push` is denied. To replay them from the repository root, run `appa replay --config tui/.config/omp-workspace/appa.toml tests/appa`.
+
+An edit to `appa.toml` reaches the runtime, not the sandbox, and the launcher never stops the runtime. This page does not say whether the runtime re-reads the file while it runs. To be sure an edit applies, run `systemctl --user restart omp-workspace-appa.service`.
+
+**Failure mode.** The extension blocks a call in four cases:
+
+- `OMP_WORKSPACE_APPA_URL` is not set.
+- The session did not register with the runtime.
+- The `appa hook` command fails or does not answer within 15 seconds.
+- The answer is not the expected JSON.
+
+A runtime that is down blocks every tool call, and the guard shows an error at session start.
+
+**Remedy tool.** When the runtime blocks a call, its feedback can name the tool `mcp__appa__execute_remedy_plan`. The extension registers that tool so the model can carry out an offer by id. `appa.toml` does not declare it, so this page does not say how the policy treats a call to it. It also does not say which offers the runtime makes for this policy.
+
+**Limits.**
+
+- The policy matches the command text as written, so an obfuscated command can bypass it (the policy file says this). Only `curl`, `wget`, and `web_search` count as web text. A script that fetches a page does not lower trust.
+- The sandbox shares the host network, so any command in it can reach the runtime on port 18787.
+- The sandbox holds no GitHub token and no SSH key, so a publishing command should fail there without a credential. If you add one, the policy then also gates publishing.
+
 ### Projects the launcher refuses
 
 The launcher exits when the current directory is any of these:
@@ -115,7 +205,7 @@ The launcher exits when the current directory is any of these:
 
 ## Configure the workspace
 
-The launcher resolves `~/.config/omp-workspace/config.yml` to the repository and mounts that directory. An edit in the repository applies at the next launch, with no new stow run. The launcher refuses to start when `config.yml`, `models.yml`, `RULES.md`, `agents`, `commands`, `skills`, or `extensions` is missing or is a symlink inside that directory.
+The launcher resolves `~/.config/omp-workspace/config.yml` to the repository and mounts that directory. An edit in the repository applies at the next launch, with no new stow run. The exception is `appa.toml`, which the host runtime reads ([OpenAPPA guard](#openappa-guard)). The launcher refuses to start when `config.yml`, `models.yml`, `RULES.md`, `agents`, `commands`, `skills`, or `extensions` is missing or is a symlink inside that directory.
 
 | Goal | Edit in `tui/.config/omp-workspace/` |
 |---|---|
@@ -126,6 +216,7 @@ The launcher resolves `~/.config/omp-workspace/config.yml` to the repository and
 | Point a provider at another endpoint | `models.yml` |
 | Grant another model | `MODEL_IDS` in the launcher, see below |
 | Change the model that replaces another on a usage limit | `retry` in `config.yml`, see [Fall back to another model on a usage limit](#fall-back-to-another-model-on-a-usage-limit) |
+| Change which commands the guard gates | `appa.toml`, then restart the runtime unit, see [OpenAPPA guard](#openappa-guard) |
 
 ### Grant another model
 
@@ -207,12 +298,18 @@ Two facts limit this protection:
 | `Conflicting clients.json; setup will not overwrite unrelated grants.` | The file holds more than the `workspace` grant, or a hash that differs from the token. | Inspect the file. For a rotation, follow [Rotate the client token](#rotate-the-client-token). |
 | `Unsafe workspace selection; cd into one self-contained project, ...` | The directory matches a refused project. | Change into a self-contained clone. |
 | `External Git metadata is unsupported; ...` | The Git directory lies outside the project: a linked worktree, a subdirectory of a repository, or a separate Git directory. | Use a self-contained clone. |
+| `Unsafe Git configuration: <path>` or `Unsafe gpg-agent socket: <path>` | The file is not a regular file owned by you, or the path is not a socket owned by you. | Inspect the path. |
+| `Unsafe workspace mount target: <path>`, `Unsafe or conflicting file: <path>`, or `Conflicting workspace mount target: <path>` | A mount target in the workspace state is a symlink, a file that is not a regular file or has hard links, or a file or directory that holds content. The messages cover the Git configuration files, the agent socket, and the `.omp/agent` entries. | Inspect the path in the workspace state and remove the conflict yourself. |
+| `Missing /usr/bin/appa; ...` | `OMP_WORKSPACE_APPA=1` is set and OpenAPPA is not installed. | Install OpenAPPA on the host, or unset the variable. |
+| `Port 18787 is occupied by another listener; ...` | Another process holds the guard port while the service is stopped. | Stop that process yourself. The launcher never kills it. |
+| `Could not start omp-workspace-appa.service; ...` | The unit did not start, for example because stow has not linked it. | Run `./scripts/bin/sh/dotfiles-stow`, then read `journalctl --user -u omp-workspace-appa.service`. |
+| `The OpenAPPA runtime did not answer; ...` | The runtime did not answer `/health` with `ok` within 10 seconds. | Read `journalctl --user -u omp-workspace-appa.service`. |
 
 ## Value and costs of the isolation
 
 With approval prompts off, the sandbox limits what a model-written command can damage. [`tests/omp-workspace.sh`](https://github.com/ppalazon/dotfiles/blob/HEAD/tests/omp-workspace.sh) checks these limits with real Bubblewrap runs on throwaway directories:
 
-- Files outside the project stay unreadable, even through symlinks.
+- Files outside the project stay unreadable, even through symlinks. The Git configuration files and the agent socket are mounted exceptions, and this test does not cover them.
 - Host environment variables, SSH sockets, host PIDs, and the host `~/.ssh` are not visible in the sandbox.
 - The system and configuration mounts stay read-only.
 - One project's state is invisible to another.
@@ -221,7 +318,7 @@ With approval prompts off, the sandbox limits what a model-written command can d
 
 What the isolation gives:
 
-- A command can write to one project directory and one state directory. Everything else it can reach is read-only or discarded on exit.
+- A command can write to one project directory and one state directory. Everything else on the filesystem is read-only or discarded on exit. The mounted agent socket also lets a command request signatures from the host agent.
 - Provider credentials never enter the sandbox. A leak of the client token exposes two models for as long as the grant exists. [Rotate the client token](#rotate-the-client-token) describes the replacement, which is untested.
 - One login on the host serves every project. A project needs no key setup.
 - Every workspace loads the same rules, skills, and commands from this repository, and each project keeps its own sessions.
@@ -230,7 +327,8 @@ What it costs and where it stops:
 
 - The network is open. The sandbox can fetch from any host and send project contents to any host, and the `web_search` tool is on. By judgment, this is the largest remaining exposure.
 - The project directory is writable, including `.git`. `RULES.md` asks the model not to force-push, and not to rewrite history without approval, but the sandbox does not stop a local rewrite.
-- The host's SSH agent, GPG agent, and Git configuration are not mounted. The model cannot push over SSH or sign commits from inside.
+- The host's SSH agent and SSH keys are not mounted, so the model cannot push over SSH. The Git configuration and the gpg-agent extra socket are mounted. Any command in the sandbox can use the agent to sign with a key it can use ([details](#git-configuration-and-gpg-agent-socket)).
+- The [OpenAPPA guard](#openappa-guard) is off unless you set `OMP_WORKSPACE_APPA=1`. When on, it gates 8 publishing command patterns behind a clean session. It does not stop other ways to send data out, and no test of the isolation covers it.
 - Beyond the project, the state, and the mounts listed above, the sandbox has only the host's `/usr` tools and the mise tools. A missing mise tool needs `mise install` on the host, because the data directory is read-only.
 - The broker and gateway keep running on loopback after the last workspace closes.
 - Granting a model means editing the launcher and `config.yml`, with no check between them ([steps](#grant-another-model)).
@@ -241,7 +339,7 @@ Running `omp` directly on the host is the alternative. It runs with your full us
 
 | File after stow | Role |
 |---|---|
-| [`~/bin/py/omp-workspace`](https://github.com/ppalazon/dotfiles/blob/HEAD/scripts/bin/py/omp-workspace) | Launcher: setup, sandbox, gateway start, Herdr relay. |
+| [`~/bin/py/omp-workspace`](https://github.com/ppalazon/dotfiles/blob/HEAD/scripts/bin/py/omp-workspace) | Launcher: setup, sandbox, gateway start, Herdr relay, Git and gpg-agent mounts, guard start. |
 | [`~/.config/omp-workspace/config.yml`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/config.yml) | OMP settings, model roles, skill list. |
 | [`~/.config/omp-workspace/models.yml`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/models.yml) | Provider endpoints and the token variable. |
 | [`~/.config/omp-workspace/RULES.md`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/RULES.md) | Instructions the model loads. |
@@ -249,6 +347,11 @@ Running `omp` directly on the host is the alternative. It runs with your full us
 | [`~/.config/omp-workspace/commands/`](https://github.com/ppalazon/dotfiles/tree/HEAD/tui/.config/omp-workspace/commands) | Slash commands. |
 | [`~/.config/omp-workspace/agents/`](https://github.com/ppalazon/dotfiles/tree/HEAD/tui/.config/omp-workspace/agents) | Subagent definitions. |
 | [`~/.config/omp-workspace/extensions/herdr-state.ts`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/extensions/herdr-state.ts) | Herdr state reporter. |
+| [`~/.config/omp-workspace/appa.toml`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/appa.toml) | OpenAPPA policy. |
+| [`~/.config/omp-workspace/extensions/appa-guard.ts`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/omp-workspace/extensions/appa-guard.ts) | Guard extension that sends tool calls to the runtime. |
+| [`~/.config/systemd/user/omp-workspace-appa.service`](https://github.com/ppalazon/dotfiles/blob/HEAD/systemd/.config/systemd/user/omp-workspace-appa.service) | OpenAPPA runtime service. |
+| [`tests/appa/`](https://github.com/ppalazon/dotfiles/tree/HEAD/tests/appa) | Policy scenarios with expected outcomes. |
+| [`~/.config/git/config`](https://github.com/ppalazon/dotfiles/blob/HEAD/editors/.config/git/config) | Host Git configuration that the launcher mounts. |
 | [`~/.config/herdr/omp-notifications.yml`](https://github.com/ppalazon/dotfiles/blob/HEAD/tui/.config/herdr/omp-notifications.yml) | Completion notification setting for host `omp`. |
 | [`~/.bash.d/herdr-notifications.sh`](https://github.com/ppalazon/dotfiles/blob/HEAD/base/.bash.d/herdr-notifications.sh) | Adds the Herdr notification setting to host `omp` in Herdr panes. |
 | [`~/.config/systemd/user/omp-workspace-broker.service`](https://github.com/ppalazon/dotfiles/blob/HEAD/systemd/.config/systemd/user/omp-workspace-broker.service) | Credential broker. |
