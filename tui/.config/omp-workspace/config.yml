@@ -43,7 +43,7 @@ skills:
   enableAgentsUser: false
   enableAgentsProject: false
   enableClaudeProject: false
-  includeSkills: [code-review, codebase-design, diagnosing-bugs, diagramming-processes, documenting-contracts, documenting-legacy-codebases, domain-modeling, frontend-design, grill-me, grill-with-docs, grilling, implement, implement-spec, oss-publish, recording-decisions, reviewing-technical-prose, setup-matt-pocock-skills, ste80-humanizer, tdd, technical-writing, to-spec, to-tickets, writing-changelogs, writing-design-docs, writing-issues, writing-postmortems, writing-runbooks]
+  includeSkills: [code-review, codebase-design, diagnosing-bugs, diagramming-processes, documenting-contracts, documenting-legacy-codebases, domain-modeling, frontend-design, grill-me, grill-with-docs, grilling, implement, implement-spec, oss-publish, prototype, recording-decisions, research, retro, reviewing-technical-prose, setup-matt-pocock-skills, ste80-humanizer, tdd, technical-writing, to-spec, to-tickets, triage, wayfinder, writing-changelogs, writing-design-docs, writing-for-agents, writing-issues, writing-postmortems, writing-runbooks]
 startup:
   setupWizard: false
 telemetry:
