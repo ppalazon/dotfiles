@@ -162,6 +162,14 @@ fi
 # cowsay $(fortune -o)
 export ANSIBLE_NOCOWS=1
 
+# BEGIN opam configuration
+# This is useful if you're using opam as it adds:
+#   - the correct directories to the PATH
+#   - auto-completion for the opam binary
+# This section can be safely removed at any time if needed.
+test -r "$HOME/.opam/opam-init/init.sh" && . "$HOME/.opam/opam-init/init.sh" > /dev/null 2> /dev/null || true
+# END opam configuration
+
 # Enable direnv
 [ -x "$(which direnv)" ] && eval "$(direnv hook bash)"
 
@@ -170,10 +178,22 @@ if command -v env-source >/dev/null 2>&1; then
   eval "$(env-source --init bash)"
 fi
 
-# Using mise instead of pyenv and asdf (See below)
-if command -v mise >/dev/null 2>&1; then
-  eval "$(mise activate bash)"
-fi
+
+# # >>> conda initialize >>>
+# # !! Contents within this block are managed by 'conda init' !!
+# __conda_setup="$('/opt/miniconda3/bin/conda' 'shell.bash' 'hook' 2> /dev/null)"
+# if [ $? -eq 0 ]; then
+#     eval "$__conda_setup"
+# else
+#     if [ -f "/opt/miniconda3/etc/profile.d/conda.sh" ]; then
+#         . "/opt/miniconda3/etc/profile.d/conda.sh"
+#     else
+#         # export PATH="/opt/miniconda3/bin:$PATH"
+#         path_prepend "/opt/miniconda3/bin"
+#     fi
+# fi
+# unset __conda_setup
+# # <<< conda initialize <<<
 
 # # Enable pyenv
 # export PYENV_ROOT="$HOME/.pyenv"
@@ -194,28 +214,16 @@ fi
 #   . <(asdf completion bash)
 # fi
 
+# Using mise instead of pyenv and asdf (See below)
+if command -v mise >/dev/null 2>&1; then
+  eval "$(mise activate bash)"
+fi
+
 # Set default aws
 export AWS_PROFILE=default
 
 # Terraform data dir
 export TF_DATA_DIR=$HOME/.terraform_data
-
-# >>> conda initialize >>>
-# !! Contents within this block are managed by 'conda init' !!
-__conda_setup="$('/opt/miniconda3/bin/conda' 'shell.bash' 'hook' 2> /dev/null)"
-if [ $? -eq 0 ]; then
-    eval "$__conda_setup"
-else
-    if [ -f "/opt/miniconda3/etc/profile.d/conda.sh" ]; then
-        . "/opt/miniconda3/etc/profile.d/conda.sh"
-    else
-        # export PATH="/opt/miniconda3/bin:$PATH"
-        path_prepend "/opt/miniconda3/bin"
-    fi
-fi
-unset __conda_setup
-# <<< conda initialize <<<
-
 export CRYPTOGRAPHY_OPENSSL_NO_LEGACY=1
 
 ## Avoid telemetry
@@ -239,14 +247,6 @@ if [ -d "$KIOTA_HOME/bin" ]; then
   # export PATH="$PATH:$KIOTA_HOME/bin"
   path_append "$KIOTA_HOME/bin"
 fi
-
-# BEGIN opam configuration
-# This is useful if you're using opam as it adds:
-#   - the correct directories to the PATH
-#   - auto-completion for the opam binary
-# This section can be safely removed at any time if needed.
-test -r "$HOME/.opam/opam-init/init.sh" && . "$HOME/.opam/opam-init/init.sh" > /dev/null 2> /dev/null || true
-# END opam configuration
 
 # Add dotnet tools
 if [ -d "$HOME/.dotnet/tools" ] ; then
