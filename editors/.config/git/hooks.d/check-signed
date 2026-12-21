@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Global pre-push hook (core.hooksPath): refuse to push commits without a valid
-# signature, then run the repository's own pre-push hook, which core.hooksPath
-# would otherwise hide.
+# Global pre-push hook (config hook `hook.signed-push`, git 2.54+): refuse to push
+# commits without a valid signature. Git runs it next to the repository's own
+# pre-push hook. Disable it per repository with `hook.signed-push.enabled=false`.
 
 zero=0000000000000000000000000000000000000000
 
@@ -28,9 +28,3 @@ while read -r _ local_sha _ remote_sha; do
 done <<<"$refs"
 
 ((status == 0)) || exit 1
-
-common=$(git rev-parse --path-format=absolute --git-common-dir)
-repo_hook="$common/hooks/pre-push"
-if [[ -x "$repo_hook" && "$(readlink -f "$repo_hook")" != "$(readlink -f "$0")" ]]; then
-  { [[ -z "$refs" ]] || printf '%s\n' "$refs"; } | "$repo_hook" "$@"
-fi

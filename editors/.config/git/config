@@ -69,7 +69,10 @@
 [core]
 	autocrlf = input
 	excludesfile = ~/.config/git/ignore
-	hooksPath = ~/.config/git/hooks # Global hooks: pre-push rejects unsigned commits; the other hooks defer to each repo's own .git/hooks.
+
+[hook "signed-push"]
+	event = pre-push
+	command = ~/.config/git/hooks.d/check-signed # Rejects pushes of unsigned commits. It runs next to each repo's own hooks (git 2.54+; older git ignores it silently). A repo opts out with hook.signed-push.enabled=false.
 
 [push]
 	autoSetupRemote = true # The first git push on a new branch sets the upstream. No more --set-upstream origin feature error message.

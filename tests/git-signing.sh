@@ -28,8 +28,9 @@ cat >"$GIT_CONFIG_GLOBAL" <<EOF
   signingkey = $key
 [init]
   defaultBranch = main
-[core]
-  hooksPath = $root/editors/.config/git/hooks
+[hook "signed-push"]
+  event = pre-push
+  command = $root/editors/.config/git/hooks.d/check-signed
 EOF
 
 passed=0
@@ -151,7 +152,7 @@ rm .git/hooks/pre-push
 printf '#!/bin/sh\ntouch %s\nexit 0\n' "$work/marker-repo-pre-commit" >.git/hooks/pre-commit
 chmod +x .git/hooks/pre-commit
 commit_signed via-chain
-check "the repo's own pre-commit runs through chain-hooks" test -e "$work/marker-repo-pre-commit"
+check "the repo's own pre-commit runs" test -e "$work/marker-repo-pre-commit"
 printf '#!/bin/sh\nexit 1\n' >.git/hooks/pre-commit
 echo blocked >>file
 git add file
