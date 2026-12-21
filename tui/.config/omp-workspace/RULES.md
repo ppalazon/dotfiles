@@ -5,6 +5,7 @@
 - Use `codebase-design` for interface or seam work.
 - Use `frontend-design` for new or reshaped UI.
 - Use `tdd` for explicitly requested test-first work.
+- Use `ponytail` for every coding task: the smallest complete change. Use `ponytail-review` for change reviews, `ponytail-audit` for whole-repository audits, and `ponytail-debt` for technical-debt sweeps.
 - In playbooks, translate references to a Skill tool or bare skill commands to `read` on `skill://<name>` or `/skill:<name>` in OMP.
 
 # Security
