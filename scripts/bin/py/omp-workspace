@@ -10,13 +10,16 @@ from pathlib import Path
 import re
 import secrets
 import select
+import shlex
 import signal
 import socket
 import stat
 import subprocess
 import sys
 import tempfile
+import termios
 import time
+import tty
 import urllib.error
 import urllib.request
 
@@ -30,7 +33,33 @@ APPA_URL = "http://127.0.0.1:18787"
 APPA_EXTENSION = "/opt/omp-workspace/extensions/appa-guard.ts"
 GIT_CONFIGS = (".gitconfig", ".config/git/config", ".config/git/identities.conf")
 REPORT_FD = 3
+DEBUG_FLAG = "--workspace-debug"
+DEBUG = False
 Reporter = collections.namedtuple("Reporter", "binary pane")
+
+
+def note(message):
+    """Report which launcher parts are active; only shown with --workspace-debug."""
+    if DEBUG:
+        print(f"🔍 {message}", file=sys.stderr)
+
+
+def wait_for_key():
+    """With --workspace-debug on a terminal, pause so OMP's screen clearing cannot hide the report."""
+    if not (DEBUG and sys.stdin.isatty()):
+        return
+    print("🔍 Press any key to launch the sandbox (Ctrl-C aborts)... ", end="", file=sys.stderr, flush=True)
+    descriptor = sys.stdin.fileno()
+    saved = termios.tcgetattr(descriptor)
+    try:
+        tty.setcbreak(descriptor)
+        os.read(descriptor, 1)
+    except KeyboardInterrupt:
+        print(file=sys.stderr)
+        sys.exit(130)
+    finally:
+        termios.tcsetattr(descriptor, termios.TCSADRAIN, saved)
+    print(file=sys.stderr)
 
 
 class WorkspaceError(Exception):
@@ -291,12 +320,15 @@ def initialize_workspace(home, project):
 def herdr_reporter():
     """Return the host-side Herdr reporter when running inside a Herdr pane, else None."""
     if os.environ.get("HERDR_ENV") != "1":
+        note("Herdr reporting: INACTIVE (HERDR_ENV is not 1; not running inside a Herdr pane).")
         return None
     pane = os.environ.get("HERDR_PANE_ID", "")
     binary = os.environ.get("HERDR_BIN_PATH", "")
     if (re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:_-]{0,63}", pane) is None
             or not os.path.isabs(binary) or not os.path.isfile(binary) or not os.access(binary, os.X_OK)):
+        note(f"Herdr reporting: INACTIVE (invalid HERDR_PANE_ID {pane!r} or HERDR_BIN_PATH {binary!r}).")
         return None
+    note(f"Herdr reporting: ACTIVE (pane {pane}, binary {binary}).")
     return Reporter(binary, pane)
 
 
@@ -477,17 +509,22 @@ def git_mounts(home, state_home):
             raise WorkspaceError(f"Unsafe Git configuration: {source}; inspect it manually.")
         mount_target(state_home / name)
         args += ["--ro-bind", str(source), "/home/omp/" + name]
+        note(f"Git config ~/{name}: MOUNTED read-only from {source}.")
+    for name in GIT_CONFIGS:
+        if not os.path.lexists(home / name):
+            note(f"Git config ~/{name}: absent on host, not mounted.")
     return args
 
 
 def gpg_mounts(home, state_home):
     """Mount the host gpg-agent's restricted (extra) socket read-only as the sandbox's agent socket.
 
-    Returns (bwrap arguments, environment). The launcher never starts the agent and never reads keys; without
-    a socket it returns ([], {}) and a warning, because signing is optional.
+    Returns (bwrap arguments, environment). The launcher never starts the agent and never reads private keys; without
+    a socket it returns ([], {}) and a warning, because signing is optional. The extra socket only signs, so the
+    host's public keys are copied into the sandbox keyring for gpg to find the signing key.
     """
-    if not os.access("/usr/bin/gpgconf", os.X_OK):
-        warn("Missing /usr/bin/gpgconf; commits cannot be signed inside the workspace.")
+    if not (os.access("/usr/bin/gpgconf", os.X_OK) and os.access("/usr/bin/gpg", os.X_OK)):
+        warn("Missing /usr/bin/gpgconf or /usr/bin/gpg; commits cannot be signed inside the workspace.")
         return [], {}
     environment = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LANG": "C.UTF-8"}
     if "GNUPGHOME" in os.environ:
@@ -506,6 +543,16 @@ def gpg_mounts(home, state_home):
     if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid():
         raise WorkspaceError(f"Unsafe gpg-agent socket: {path}; inspect it manually.")
     mount_target(state_home / ".gnupg/S.gpg-agent")
+    note(f"gpg-agent extra socket: MOUNTED read-only from {path}.")
+    exported = subprocess.run(["/usr/bin/gpg", "--export"], env=environment, capture_output=True, check=False)
+    imported = None
+    if exported.returncode == 0 and exported.stdout:
+        imported = subprocess.run(["/usr/bin/gpg", "--batch", "--homedir", str(state_home / ".gnupg"), "--import"],
+                                  input=exported.stdout, env=environment, capture_output=True, check=False)
+    if imported is None or imported.returncode:
+        warn("Could not copy the host public keys into the workspace keyring; commits cannot be signed inside the workspace.")
+    else:
+        note("gpg public keys: COPIED from the host keyring into the workspace keyring.")
     return ["--ro-bind", str(path), "/home/omp/.gnupg/S.gpg-agent"], {"GNUPGHOME": "/home/omp/.gnupg"}
 
 
@@ -541,7 +588,11 @@ def sandbox(home, project, private, common, root, command, token, reporter=None,
         if parent != Path("/"):
             args += ["--dir", str(parent)]
     args += ["--bind", str(project), str(project), "--chdir", str(project)]
-    if common is not None:
+    if common is None:
+        note("Git repository: none detected; no Git metadata overlays.")
+    else:
+        note(f"Git repository: common directory {common} ("
+             + ("inside the project." if contained(common, project) else "linked worktree, bound writable.") + ")")
         if not contained(common, project):
             # A linked worktree keeps its objects, refs and index in the main repository's Git directory, writable.
             args += ["--bind", str(common), str(common)]
@@ -553,14 +604,23 @@ def sandbox(home, project, private, common, root, command, token, reporter=None,
                 raise WorkspaceError(f"Unsafe Git metadata: {path} is a symlink; inspect it manually.")
             if path.exists():
                 args += ["--ro-bind", str(path), str(path)]
+                note(f"Git {name}: {path} read-only overlay ACTIVE.")
+            else:
+                note(f"Git {name}: {path} absent, no overlay.")
     if contained(private, project) and private.is_dir():
         args += ["--tmpfs", str(private), "--remount-ro", str(private)]
+        note(f"Private directory {private}: hidden by empty read-only tmpfs.")
+    else:
+        note(f"Private directory {private}: not inside the project, no overlay.")
     args += ["--dir", "/home", "--bind", str(state_home), "/home/omp",
              "--dir", "/opt", "--ro-bind", str(root), "/opt/omp-workspace"]
     # Mounted at the host path: venvs and shims embed absolute paths into this directory.
     mise = mise_data(home)
-    if mise is not None:
+    if mise is None:
+        note(f"mise: INACTIVE ({home / '.local/share/mise'} does not exist).")
+    else:
         args += ["--ro-bind", str(mise.resolve(strict=True)), str(mise)]
+        note(f"mise: ACTIVE, data directory {mise} mounted read-only, shims first in PATH.")
     for name in ("models.yml", "RULES.md", "agents", "commands", "skills"):
         args += ["--ro-bind", str(root / name), "/home/omp/.omp/agent/" + name]
     args += git_mounts(home, state_home)
@@ -590,14 +650,26 @@ def sandbox(home, project, private, common, root, command, token, reporter=None,
         environment["OMP_WORKSPACE_HERDR_FD"] = str(REPORT_FD)
     if guard:
         environment["OMP_WORKSPACE_APPA_URL"] = APPA_URL
-    return run_sandboxed(args + ["--", *command], environment, reporter)
+    argv = args + ["--", *command]
+    if DEBUG:
+        shown = {name: "<redacted>" if name == "OMP_WORKSPACE_GATEWAY_TOKEN" else value
+                 for name, value in sorted(environment.items())}
+        note("Sandbox environment:\n    " + "\n    ".join(f"{name}={value}" for name, value in shown.items()))
+        note("Sandbox command:\n    " + shlex.join(argv))
+    wait_for_key()
+    return run_sandboxed(argv, environment, reporter)
 
 
 def main():
+    global DEBUG
     os.umask(0o077)
-    parser = argparse.ArgumentParser(description=__doc__, usage="%(prog)s setup | [OMP_ARGUMENTS...] | shell [COMMAND [ARGUMENTS...]]")
+    parser = argparse.ArgumentParser(description=__doc__, usage="%(prog)s [--workspace-debug] setup | [OMP_ARGUMENTS...] | shell [COMMAND [ARGUMENTS...]]")
     parser.add_argument("arguments", nargs=argparse.REMAINDER, help="OMP arguments unchanged, or setup, or shell and its command")
+    parser.epilog = f"{DEBUG_FLAG}, when first, prints which launcher parts are active and the final sandbox command to stderr (the token is redacted)."
     arguments = sys.argv[1:]
+    if arguments and arguments[0] == DEBUG_FLAG:
+        DEBUG = True
+        arguments = arguments[1:]
     if arguments and arguments[0] in ("--help", "-h"):
         parser.parse_args(["--help"])
     try:
@@ -615,10 +687,17 @@ def main():
         token = token_file(home, required=not shell)
         reporter = None
         guard = os.environ.get("OMP_WORKSPACE_APPA") == "1" and not shell
+        note(f"Project: {project}")
+        note(f"Mode: {'shell' if shell else 'omp'}; configuration root {root}.")
+        note("Gateway token: " + ("present." if token is not None else "absent (shell mode without setup)."))
         if shell:
+            note("Gateway: NOT STARTED (shell mode).")
+            note("Herdr reporting: INACTIVE (shell mode).")
+            note("OpenAPPA guard: INACTIVE (shell mode).")
             command = arguments[1:] or ["/usr/bin/bash", "--noprofile", "--norc"]
         else:
             start_gateway(token)
+            note(f"Gateway: ACTIVE at {GATEWAY}, advertising {', '.join(MODEL_IDS)}.")
             tools = "read,edit,write,bash,grep,glob,eval,task,wait,todo,web_search,lsp,ast_edit,debug"
             # OMP rejects an explicit ask tool when no interactive form UI exists.
             if sys.stdin.isatty() and not any(
@@ -628,6 +707,10 @@ def main():
             reporter = herdr_reporter()
             if guard:
                 start_guard()
+                note(f"OpenAPPA guard: ACTIVE at {APPA_URL}, extension {APPA_EXTENSION}.")
+            else:
+                note("OpenAPPA guard: INACTIVE (OMP_WORKSPACE_APPA is not 1).")
+            note(f"OMP tools: {tools}")
             command = ["/usr/bin/omp", "--profile", "default", "--config", "/opt/omp-workspace/config.yml",
                        "--approval-mode", "yolo", "--no-extensions",
                        *(["-e", HERDR_EXTENSION] if reporter else []),
@@ -635,7 +718,7 @@ def main():
                        "--no-judge", "--no-spotlight",
                        "--tools", tools,
                        *arguments]
-        print("🏠 Starting isolated workspace; namespace failure is fatal. The host home contributes only the mise data directory, the Git configuration, and the gpg-agent extra socket, all read-only.", file=sys.stderr)
+        print("🏠 Starting isolated workspace (no unsandboxed fallback). Use --workspace-debug to see what is mounted.", file=sys.stderr)
         return sandbox(home, project, private, common, root, command, token, reporter, guard)
     except (WorkspaceError, OSError) as error:
         print(f"❌ {error}", file=sys.stderr)
