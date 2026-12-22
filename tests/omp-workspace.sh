@@ -167,6 +167,21 @@ except OSError:
 else:
     raise AssertionError('mise data writable')
 ''', str(mise))
+            proxies = mise / 'rust-proxies'
+            if proxies.is_dir():
+                before = sorted(path.name for path in proxies.iterdir())
+                run(project, '/usr/bin/python3', '-c', '''
+import os, sys
+from pathlib import Path
+proxies = Path(sys.argv[1])
+# mise unlinks absent proxy links; on a read-only mount that fails with EROFS instead of ENOENT.
+try:
+    os.unlink(proxies / 'absent-proxy')
+except FileNotFoundError:
+    pass
+(proxies / 'sandbox-probe').symlink_to('/usr/bin/true')
+''', str(proxies))
+                assert sorted(path.name for path in proxies.iterdir()) == before, 'sandbox changed the host rust-proxies'
         else:
             run(project, '/usr/bin/python3', '-c', '''
 import os

@@ -645,6 +645,14 @@ def sandbox(home, project, private, common, root, command, token, reporter=None,
     else:
         args += ["--ro-bind", str(mise.resolve(strict=True)), str(mise)]
         note(f"mise: ACTIVE, data directory {mise} mounted read-only, shims first in PATH.")
+        # With an external rustup (pacman's /usr/bin), mise links its proxies into this directory on every run and
+        # unlinks the ones the provider lacks; on a read-only mount that unlink fails with EROFS and mise drops Rust
+        # from PATH. A tmpfs lets mise rebuild the links in the sandbox without a path to the host's copy, which the
+        # host puts on PATH.
+        proxies = mise / "rust-proxies"
+        if proxies.is_dir() and not proxies.is_symlink():
+            args += ["--tmpfs", str(proxies)]
+            note(f"mise rust-proxies: {proxies} replaced by a writable tmpfs.")
     for name in ("models.yml", "RULES.md", "agents", "commands", "skills"):
         args += ["--ro-bind", str(root / name), "/home/omp/.omp/agent/" + name]
     args += git_mounts(home, state_home)
