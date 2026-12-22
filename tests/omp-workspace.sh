@@ -96,6 +96,22 @@ for descriptor in Path('/proc/self/fd').iterdir():
                 environment=environment, descriptors=(stream.fileno(),))
         run(project, '/usr/bin/bash', '-c', 'test -z "${WORKSPACE_FAKE_SECRET+x}"; test -z "${SSH_AUTH_SOCK+x}"',
             environment=environment)
+        forward = dict(os.environ, OMP_WORKSPACE_ENV='RUSTUP_TOOLCHAIN  WORKSPACE_PLAIN WORKSPACE_UNSET',
+                       RUSTUP_TOOLCHAIN='1.90.0', WORKSPACE_PLAIN='forward-literal-9c41',
+                       WORKSPACE_FAKE_SECRET='not-listed')
+        forward.pop('WORKSPACE_UNSET', None)
+        result = run(project, '/usr/bin/bash', '-c',
+                     'test "$RUSTUP_TOOLCHAIN" = 1.90.0; test "$WORKSPACE_PLAIN" = forward-literal-9c41; '
+                     'test -z "${WORKSPACE_FAKE_SECRET+x}"; test -z "${OMP_WORKSPACE_ENV+x}"; '
+                     'test -z "${WORKSPACE_UNSET+x}"', environment=forward)
+        assert 'WORKSPACE_UNSET' in result.stderr, result.stderr
+        for name in ('PATH', 'HOME', 'LD_PRELOAD', 'MISE_DATA_DIR', 'OMP_WORKSPACE_GATEWAY_TOKEN', 'PI_NATIVES_DIR', 'BASH_ENV', 'bad-name'):
+            result = denied(project, '/usr/bin/true', environment=dict(os.environ, OMP_WORKSPACE_ENV=name))
+            assert name in result.stderr, (name, result.stderr)
+        debug = subprocess.run([str(launcher), '--workspace-debug', 'shell', '/usr/bin/true'], cwd=project,
+                               env=forward, text=True, capture_output=True)
+        assert debug.returncode == 0, debug.stderr
+        assert 'forward-literal-9c41' not in debug.stderr and 'RUSTUP_TOOLCHAIN=<redacted>' in debug.stderr, debug.stderr
         sleeper = subprocess.Popen(['/usr/bin/sleep', '120'])
         try:
             run(project, '/usr/bin/python3', '-c', '''

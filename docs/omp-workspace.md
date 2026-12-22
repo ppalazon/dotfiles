@@ -83,7 +83,25 @@ The environment is an allow-list. The sandbox always sets `HOME`, `PATH`, `SHELL
 - `GNUPGHOME`, when the launcher mounts the agent socket.
 - `OMP_WORKSPACE_APPA_URL`, when the guard is on ([OpenAPPA guard](#openappa-guard)).
 
-It copies only `TERM`, `COLORTERM`, and `TZ` from the host. Provider API keys, `SSH_AUTH_SOCK`, proxy settings, `DISPLAY`, and the D-Bus address never enter.
+It copies only `TERM`, `COLORTERM`, and `TZ` from the host, plus the variables you name in `OMP_WORKSPACE_ENV` ([Forward variables per project](#forward-variables-per-project)). Provider API keys, `SSH_AUTH_SOCK`, proxy settings, `DISPLAY`, and the D-Bus address never enter unless you name them.
+
+### Forward variables per project
+
+To give one project extra variables, such as `RUSTUP_TOOLCHAIN`, list their names in `OMP_WORKSPACE_ENV` in the host shell that launches the workspace. In the project's `.envrc`:
+
+```bash
+export RUSTUP_TOOLCHAIN=1.90.0
+export OMP_WORKSPACE_ENV="RUSTUP_TOOLCHAIN"
+```
+
+Direnv sets both on `cd` after `direnv allow`. You can also pass them inline: `OMP_WORKSPACE_ENV=RUSTUP_TOOLCHAIN RUSTUP_TOOLCHAIN=1.90.0 omp-workspace`. The list is space-separated and works in `shell` mode too.
+
+- The launcher reads the list from the host environment only. A file inside the project cannot add variables.
+- A name the host has not set is skipped with a warning.
+- The launcher refuses an invalid name and these reserved names: `HOME`, `PATH`, `SHELL`, `TMPDIR`, `TERM`, `LANG`, `COLORTERM`, `TZ`, `GNUPGHOME`, `BASH_ENV`, `ENV`, `IFS`, and anything starting with `LD_`, `MISE_`, `OMP_`, or `PI_`.
+- `--workspace-debug` lists the forwarded names and redacts their values.
+- The model can read every forwarded variable and the sandbox has network access, so forward a secret only when you accept that.
+- Forwarding sets the variable only. A tool must still be installed under the mounted mise data directory to resolve in the sandbox.
 
 ### OMP settings
 

@@ -32,6 +32,11 @@ HERDR_EXTENSION = "/opt/omp-workspace/extensions/herdr-state.ts"
 APPA_URL = "http://127.0.0.1:18787"
 APPA_EXTENSION = "/opt/omp-workspace/extensions/appa-guard.ts"
 GIT_CONFIGS = (".gitconfig", ".config/git/config", ".config/git/identities.conf")
+FORWARD_VARIABLE = "OMP_WORKSPACE_ENV"
+# Names the launcher sets itself or that change the loader, tool resolution or OMP.
+FORWARD_RESERVED = frozenset({"HOME", "PATH", "SHELL", "TMPDIR", "TERM", "LANG", "COLORTERM", "TZ",
+                              "GNUPGHOME", "BASH_ENV", "ENV", "IFS"})
+FORWARD_RESERVED_PREFIXES = ("LD_", "MISE_", "OMP_", "PI_")
 REPORT_FD = 3
 DEBUG_FLAG = "--workspace-debug"
 DEBUG = False
@@ -42,6 +47,25 @@ def note(message):
     """Report which launcher parts are active; only shown with --workspace-debug."""
     if DEBUG:
         print(f"🔍 {message}", file=sys.stderr)
+
+
+def forwarded_environment():
+    """Return the host variables named in OMP_WORKSPACE_ENV; fail on malformed or reserved names.
+
+    The list comes from the launching host shell (direnv, `es` or inline), never from the project, which is untrusted.
+    A listed name the host has not set is skipped with a warning.
+    """
+    forwarded = {}
+    for name in os.environ.get(FORWARD_VARIABLE, "").split():
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) is None:
+            raise WorkspaceError(f"Invalid variable name in {FORWARD_VARIABLE}: {name!r}.")
+        if name in FORWARD_RESERVED or name.startswith(FORWARD_RESERVED_PREFIXES):
+            raise WorkspaceError(f"{name} is reserved by the launcher and cannot be forwarded; remove it from {FORWARD_VARIABLE}.")
+        if name in os.environ:
+            forwarded[name] = os.environ[name]
+        else:
+            warn(f"{name} is listed in {FORWARD_VARIABLE} but not set on the host; not forwarded.")
+    return forwarded
 
 
 def wait_for_key():
@@ -556,7 +580,7 @@ def gpg_mounts(home, state_home):
     return ["--ro-bind", str(path), "/home/omp/.gnupg/S.gpg-agent"], {"GNUPGHOME": "/home/omp/.gnupg"}
 
 
-def sandbox(home, project, private, common, root, command, token, reporter=None, guard=False):
+def sandbox(home, project, private, common, root, command, token, reporter=None, guard=False, forwarded=None):
     directory, state_home = initialize_workspace(home, project)
     args = ["/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--share-net", "--die-with-parent",
             "--new-session", "--cap-drop", "ALL", "--disable-userns", "--assert-userns-disabled",
@@ -644,6 +668,7 @@ def sandbox(home, project, private, common, root, command, token, reporter=None,
         if name in os.environ:
             environment[name] = os.environ[name]
     environment.update(gpg_environment)
+    environment.update(forwarded or {})
     if token is not None:
         environment["OMP_WORKSPACE_GATEWAY_TOKEN"] = token
     if reporter is not None:
@@ -652,7 +677,8 @@ def sandbox(home, project, private, common, root, command, token, reporter=None,
         environment["OMP_WORKSPACE_APPA_URL"] = APPA_URL
     argv = args + ["--", *command]
     if DEBUG:
-        shown = {name: "<redacted>" if name == "OMP_WORKSPACE_GATEWAY_TOKEN" else value
+        hidden = {"OMP_WORKSPACE_GATEWAY_TOKEN", *(forwarded or {})}
+        shown = {name: "<redacted>" if name in hidden else value
                  for name, value in sorted(environment.items())}
         note("Sandbox environment:\n    " + "\n    ".join(f"{name}={value}" for name, value in shown.items()))
         note("Sandbox command:\n    " + shlex.join(argv))
@@ -685,11 +711,13 @@ def main():
         root = configuration(home)
         shell = bool(arguments and arguments[0] == "shell")
         token = token_file(home, required=not shell)
+        forwarded = forwarded_environment()
         reporter = None
         guard = os.environ.get("OMP_WORKSPACE_APPA") == "1" and not shell
         note(f"Project: {project}")
         note(f"Mode: {'shell' if shell else 'omp'}; configuration root {root}.")
         note("Gateway token: " + ("present." if token is not None else "absent (shell mode without setup)."))
+        note(f"Forwarded host variables: {', '.join(sorted(forwarded)) or 'none'}.")
         if shell:
             note("Gateway: NOT STARTED (shell mode).")
             note("Herdr reporting: INACTIVE (shell mode).")
@@ -719,7 +747,7 @@ def main():
                        "--tools", tools,
                        *arguments]
         print("🏠 Starting isolated workspace (no unsandboxed fallback). Use --workspace-debug to see what is mounted.", file=sys.stderr)
-        return sandbox(home, project, private, common, root, command, token, reporter, guard)
+        return sandbox(home, project, private, common, root, command, token, reporter, guard, forwarded)
     except (WorkspaceError, OSError) as error:
         print(f"❌ {error}", file=sys.stderr)
         return 1
