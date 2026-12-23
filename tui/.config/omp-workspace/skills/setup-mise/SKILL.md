@@ -13,9 +13,9 @@ The project is a git repository, empty or near-empty. The stack decisions live i
 
 1. **Read the stack.** Read `GLOSSARY.md`, `docs/adr/`, `AGENTS.md` / `CLAUDE.md`, and any manifest already present. Done when a list names each of: language(s), runtime, package manager, test runner, linter, formatter, build tool, extra services or CLIs (database client, `jq`, cloud CLI), and whether the project has secrets, each one named or `none`. Ask the user about each unknown, leading with your recommended answer.
 
-2. **Resolve each tool against mise.** For every item from step 1, plus `hk` and `betterleaks` (the secret scanner of step 4), find its mise name with `mise registry <name>`, then pick a version with `mise latest <tool>`. Use `mise ls-remote <tool>` only when an ADR or the user pins a version series. Done when every item is **resolved** to a `tool@version`, **bundled** with a resolved tool, installed as a project dependency by the `setup` task, or marked a gap. An item is a gap when neither the registry nor a backend (`aqua:`, `npm:`, `cargo:`, `github:`) provides it.
+1. **Resolve each tool against mise.** For every item from step 1, plus `hk` and `betterleaks` (the secret scanner of step 4), find its mise name with `mise registry <name>`, then pick a version with `mise latest <tool>`. Use `mise ls-remote <tool>` only when an ADR or the user pins a version series. Done when every item is **resolved** to a `tool@version`, **bundled** with a resolved tool, installed as a project dependency by the `setup` task, or marked a gap. An item is a gap when neither the registry nor a backend (`aqua:`, `npm:`, `cargo:`, `github:`) provides it.
 
-3. **Write `mise.toml`.** Create the file by hand (`mise use` installs tools, which belongs to the host), with these entries in this order:
+1. **Write `mise.toml`.** Create the file by hand (`mise use` installs tools, which belongs to the host), with these entries in this order:
    - Top-level `min_version`, set to the version number (the first field) printed by `mise --version`.
    - `[tools]`: one `<tool> = "<version>"` entry per item resolved in step 2, with the exact version.
    - `[settings]`: settings the stack needs, found with `mise settings ls --all`.
@@ -25,7 +25,7 @@ The project is a git repository, empty or near-empty. The stack decisions live i
 
    Done when `min_version` is set; `[tools]` has an entry for every item marked resolved in step 2; mise `[hooks]` holds `postinstall`; every dev action of the stack from step 1 (install dependencies, run, build, test, lint, format) has a task of its own; and, when the project has secrets, `.env.example` and `.env` exist.
 
-4. **Write `hk.pkl`.** Start from `amends "hk:/Config.pkl"` and `import "hk:/Builtins.pkl"`, then one top-level `steps` block: hk derives its `check`, `fix`, and `pre-commit` hooks from it (every other hook name must be declared in the hk `hooks` block). The block holds:
+2. **Write `hk.pkl`.** Start from `amends "hk:/Config.pkl"` and `import "hk:/Builtins.pkl"`, then one top-level `steps` block: hk derives its `check`, `fix`, and `pre-commit` hooks from it (every other hook name must be declared in the hk `hooks` block). The block holds:
    - **Hygiene**, builtins that need no extra tool: `trailing_whitespace`, `newlines`, `mixed_line_ending`, `check_merge_conflict`, `check_case_conflict`, `check_added_large_files`, `check_symlinks`, `destroyed_symlinks`, `detect_private_key`, `check_executables_have_shebangs`, `check_shebang_scripts_are_executable`.
    - **Secret scan** `Builtins.betterleaks`: it scans the staged files at pre-commit and every file in `hk check --all`. When the project needs allowlist rules, add `config = ".betterleaks.toml"` to this step and to `betterleaks-commits` below (betterleaks loads no config on its own).
    - One entry per linter and formatter from step 1, picked from `hk builtins` or https://hk.jdx.dev/builtins. A linter with no builtin becomes a custom step with `glob`, `check`, and `fix`.
@@ -39,9 +39,9 @@ The project is a git repository, empty or near-empty. The stack decisions live i
 
    Done when every linter and formatter from step 1 has a step, the hygiene and secret-scan steps are present, the `pre-push` hook exists, and each tool is in `[tools]` or on `_.path`.
 
-5. **Lock.** Run `mise lock`. Done when `mise.lock` lists every tool in `[tools]`.
+3. **Lock.** Run `mise lock`. Done when `mise.lock` lists every tool in `[tools]`.
 
-6. **Configure the agent.** hk has no omp target, so use its generic output and omp's own MCP config.
+1. **Configure the agent.** hk has no omp target, so use its generic output and omp's own MCP config.
    - Write `.omp/mcp.json`, which gives the agent hk's scoped, structured check and fix tools:
      ```json
      {
@@ -61,7 +61,7 @@ The project is a git repository, empty or near-empty. The stack decisions live i
 
    Done when `.omp/mcp.json` exists and the section holds every item above. When `mise which hk` fails, leave the generator output out and add its command to the report.
 
-7. **Write `.gitignore` and `.gitattributes`.** Start from the `github/gitignore` template of each language and runtime from step 1 (https://github.com/github/gitignore), then add:
+2. **Write `.gitignore` and `.gitattributes`.** Start from the `github/gitignore` template of each language and runtime from step 1 (https://github.com/github/gitignore), then add:
    - Secrets and local overrides: `.env`, `.env.*` with `!.env.example`, `mise.local.toml`, `hk.local.pkl`, `.config/hk.local.pkl`.
    - Every path created by `[env]` or by a task's `outputs` (virtualenvs, build output, dependency directories), and the caches and coverage output of each tool from step 1.
    - Editor, OS, and log noise: `.idea/`, `.vscode/`, `*.swp`, `.DS_Store`, `Thumbs.db`, `*.log`.
@@ -70,7 +70,7 @@ The project is a git repository, empty or near-empty. The stack decisions live i
 
    Keep `mise.toml`, `mise.lock`, `hk.pkl`, `.gitattributes`, `.env.example`, and `.omp/mcp.json` tracked, plus `.betterleaks.toml` and `hk-baseline.json` when they exist. Done when `.gitattributes` exists, `git check-ignore` matches every ignored path above that exists in the project, and it matches none of the tracked files.
 
-8. **Verify without installing.** Tool installation happens on the host, outside the workspace. Run `mise trust mise.toml`, then `mise tasks ls` and `mise doctor`. Run `mise which hk`; when it exits 0, also run `mise exec -- hk validate`. `mise exec` installs missing tools by default, so run it only after `mise which hk` succeeds. Done when `mise tasks ls` lists every task from step 3 and every `mise doctor` problem is a `tool ... is not installed` entry or the `mise is not activated` entry. `mise doctor` creates `.venv` when `[env]` declares a venv; step 7 ignores it.
+3. **Verify without installing.** Tool installation happens on the host, outside the workspace. Run `mise trust mise.toml`, then `mise tasks ls` and `mise doctor`. Run `mise which hk`; when it exits 0, also run `mise exec -- hk validate`. `mise exec` installs missing tools by default, so run it only after `mise which hk` succeeds. Done when `mise tasks ls` lists every task from step 3 and every `mise doctor` problem is a `tool ... is not installed` entry or the `mise is not activated` entry. `mise doctor` creates `.venv` when `[env]` declares a venv; step 7 ignores it.
 
 ## Optional generators
 
