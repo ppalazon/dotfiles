@@ -241,6 +241,9 @@ export JUPYTERLAB_DIR=$HOME/.local/share/jupyter/lab
 # DVT license
 export DVT_LICENSE_FILE=$HOME/.dvt/dvt-20250625.license
 
+# Rust variables
+export RUSTUP_AUTO_INSTALL=0
+
 # Kiota - OpenApi generator
 export KIOTA_HOME=/opt/kiota
 if [ -d "$KIOTA_HOME/bin" ]; then
